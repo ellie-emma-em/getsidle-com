@@ -58,7 +58,7 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
     private LinearLayout messagesContainer;
     private ScrollView scrollView;
     private EditText input;
-    private android.widget.Button sendButton;
+    private View sendButton;
     private boolean canSend;
 
     @Override
@@ -142,14 +142,14 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         root.setBackgroundColor(UiKit.color(this, R.color.fn_background));
 
         LinearLayout header = UiKit.row(this);
-        header.setPadding(UiKit.dp(this, 12), UiKit.dp(this, 10),
+        header.setPadding(UiKit.dp(this, 8), UiKit.dp(this, 8),
                 UiKit.dp(this, 12), UiKit.dp(this, 10));
         header.setBackgroundColor(UiKit.color(this, R.color.fn_surface));
 
-        TextView back = UiKit.text(this, "\u2039", 32f,
-                UiKit.color(this, R.color.fn_accent), true);
+        TextView back = UiKit.text(this, "\u2039", 26f,
+                UiKit.color(this, R.color.fn_text), false);
         back.setGravity(Gravity.CENTER);
-        back.setPadding(UiKit.dp(this, 8), 0, UiKit.dp(this, 12), UiKit.dp(this, 4));
+        back.setPadding(UiKit.dp(this, 10), 0, UiKit.dp(this, 12), UiKit.dp(this, 2));
         back.setOnClickListener(view -> finish());
         header.addView(back);
 
@@ -159,7 +159,7 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         titleView = UiKit.text(this, room != null ? room.title()
                         : roomMode() ? getString(R.string.nearby_title)
                         : controller.displayName(peerId),
-                18f, UiKit.color(this, R.color.fn_text), true);
+                17f, UiKit.color(this, R.color.fn_text), true);
         if (room != null) {
             // The title is the way into who is in the room, and out of it.
             titleView.setOnClickListener(view -> showMembers());
@@ -169,18 +169,16 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
             titleView.setOnClickListener(view -> showPeerActions());
         }
         titles.addView(titleView);
-        subtitleView = UiKit.text(this, roomMode() ? "" : getString(R.string.dm_subtitle_ready),
-                12f, UiKit.color(this, R.color.fn_muted), false);
+        subtitleView = UiKit.liveSub(this,
+                roomMode() ? "" : getString(R.string.dm_subtitle_ready));
         titles.addView(subtitleView);
         header.addView(titles, UiKit.weighted());
 
-        TextView clear = UiKit.text(this, getString(R.string.clear), 13f,
-                UiKit.color(this, R.color.fn_warning), false);
-        clear.setPadding(UiKit.dp(this, 8), UiKit.dp(this, 8),
-                UiKit.dp(this, 4), UiKit.dp(this, 8));
+        TextView clear = UiKit.barAction(this, getString(R.string.clear), R.color.fn_muted);
         clear.setOnClickListener(view -> confirmClear());
         header.addView(clear);
         root.addView(header);
+        root.addView(UiKit.rule(this));
 
         guardView = UiKit.text(this, "", 12f,
                 UiKit.color(this, R.color.fn_warning), false);
@@ -222,9 +220,16 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout inputRow = UiKit.row(this);
-        inputRow.setPadding(UiKit.dp(this, 12), UiKit.dp(this, 8),
+        inputRow.setPadding(UiKit.dp(this, 12), UiKit.dp(this, 6),
                 UiKit.dp(this, 12), UiKit.dp(this, 12));
-        inputRow.setBackgroundColor(UiKit.color(this, R.color.fn_surface));
+
+        // One box, border and all, with the disc sitting inside it: the composer is the only thing
+        // on this screen that is not a message, so it is the only thing with a fill of its own.
+        LinearLayout composer = UiKit.row(this);
+        composer.setBackground(UiKit.rounded(this, UiKit.color(this, R.color.fn_surface), 14,
+                UiKit.color(this, R.color.fn_border)));
+        composer.setPadding(UiKit.dp(this, 14), UiKit.dp(this, 3),
+                UiKit.dp(this, 5), UiKit.dp(this, 3));
         input = new EditText(this);
         input.setHint(roomMode()
                 ? (privateRoom() != null
@@ -233,23 +238,22 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
                 : getString(R.string.dm_input_hint));
         input.setSingleLine(false);
         input.setMaxLines(4);
-        input.setTextSize(15f);
+        input.setTextSize(14.5f);
         input.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setTextColor(UiKit.color(this, R.color.fn_text));
-        input.setHintTextColor(UiKit.color(this, R.color.fn_muted));
-        input.setBackground(UiKit.rounded(this, UiKit.color(this, R.color.fn_background),
-                12, UiKit.color(this, R.color.fn_border)));
-        input.setPadding(UiKit.dp(this, 10), UiKit.dp(this, 7),
-                UiKit.dp(this, 10), UiKit.dp(this, 7));
-        inputRow.addView(input, UiKit.weighted());
-        sendButton = UiKit.button(this, getString(R.string.send), true);
+        input.setHintTextColor(UiKit.color(this, R.color.fn_faint));
+        input.setBackground(null);
+        input.setPadding(0, UiKit.dp(this, 10), 0, UiKit.dp(this, 10));
+        composer.addView(input, UiKit.weighted());
+        sendButton = UiKit.sendDisc(this);
         sendButton.setOnClickListener(view -> send());
         LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                UiKit.dp(this, 38), UiKit.dp(this, 38));
         sendParams.leftMargin = UiKit.dp(this, 8);
-        inputRow.addView(sendButton, sendParams);
+        composer.addView(sendButton, sendParams);
+        inputRow.addView(composer, UiKit.matchWrap());
         root.addView(inputRow);
 
         // Above the status bar, and above the keyboard when it is open: a window drawn edge to edge is
@@ -269,7 +273,7 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         String guard = null;
         if (roomMode() && room == null) {
             int others = controller.othersInRange();
-            subtitleView.setText(getString(R.string.open_room_subtitle,
+            setSubtitle(getString(R.string.open_room_subtitle,
                     NearbyCopy.othersNearby(this, others)));
             canSend = others > 0;
             if (!canSend) {
@@ -285,7 +289,7 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
             // decide which: the kind of conversation does.
             // "encrypted" is a claim about a key that has been exchanged. An invitation nobody has
             // answered yet has no key and one seat empty, so it says what is true: waiting.
-            subtitleView.setText(room.chat().sealed()
+            setSubtitle(room.chat().sealed()
                     ? getString(room.chat().joinedCount() < GroupChat.PRIVATE_CHAT_SIZE
                             ? R.string.dm_pending_suffix : R.string.dm_sealed_suffix, members)
                     : members);
@@ -301,7 +305,7 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         } else {
             PeerProfile profile = controller.profile(peerId);
             canSend = profile != null && profile.hasPublicKey();
-            subtitleView.setText(canSend
+            setSubtitle(canSend
                     ? getString(R.string.dm_subtitle_ready)
                     : getString(R.string.dm_subtitle_nokey));
             if (controller.isBlocked(peerId)) {
@@ -330,6 +334,8 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         boolean sendable = canSend && !driving;
         input.setEnabled(sendable);
         sendButton.setEnabled(sendable);
+        // The disc keeps its shape when it cannot be pressed; only its weight changes.
+        sendButton.setAlpha(sendable ? 1f : 0.4f);
 
         messagesContainer.removeAllViews();
         List<MessageRecord> messages = roomMode()
@@ -350,66 +356,52 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
             return;
         }
         int maxWidth = getResources().getDisplayMetrics().widthPixels
-                - UiKit.dp(this, 76);
+                - UiKit.dp(this, 104);
         for (MessageRecord message : messages) {
             if (message.system()) {
                 messagesContainer.addView(markerLine(message));
                 continue;
             }
             boolean outgoing = !message.incoming();
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setGravity(outgoing ? Gravity.END : Gravity.START);
-            row.setPadding(0, UiKit.dp(this, 3), 0, UiKit.dp(this, 3));
-
-            TextView bubble = UiKit.text(this, message.text(), 15f,
-                    UiKit.color(this, R.color.fn_text), false);
-            bubble.setMaxWidth(maxWidth);
-            bubble.setPadding(UiKit.dp(this, 12), UiKit.dp(this, 8),
-                    UiKit.dp(this, 12), UiKit.dp(this, 8));
-            bubble.setBackground(UiKit.rounded(this,
-                    UiKit.color(this, outgoing ? R.color.fn_accent_soft : R.color.fn_surface),
-                    14, UiKit.color(this, R.color.fn_border)));
-            row.addView(bubble);
-
-            String status = statusLabel(message);
-            TextView meta = UiKit.text(this, status + UiKit.clock(message.createdAtMillis()),
-                    11f, UiKit.color(this, R.color.fn_muted), false);
-            meta.setPadding(UiKit.dp(this, 4), UiKit.dp(this, 2),
-                    UiKit.dp(this, 4), UiKit.dp(this, 6));
-            if (roomMode() && outgoing && !message.parts().isEmpty()) {
-                meta.setOnClickListener(view -> showReceipts(message));
-            }
-            row.addView(meta);
-            messagesContainer.addView(row);
+            // Who said it is worth a line only where the room has more than one voice in it: in a
+            // direct conversation the two sides of the screen already say who is who.
+            String who = !outgoing && roomMode() ? controller.displayName(message.peerId()) : null;
+            View.OnClickListener onMeta = roomMode() && outgoing && !message.parts().isEmpty()
+                    ? view -> showReceipts(message) : null;
+            messagesContainer.addView(UiKit.bubbleView(this, message.text(), outgoing, who,
+                    metaLabel(message), maxWidth, onMeta));
         }
         UiKit.scrollToEnd(scrollView);
     }
 
-    /** A presence marker: centred, quiet, and in the same order as the messages around it. */
-    private View markerLine(MessageRecord message) {
-        TextView marker = UiKit.text(this,
-                message.text() + " \u00b7 " + UiKit.clock(message.createdAtMillis()),
-                11f, UiKit.color(this, R.color.fn_muted), false);
-        marker.setGravity(Gravity.CENTER);
-        marker.setPadding(UiKit.dp(this, 12), UiKit.dp(this, 8),
-                UiKit.dp(this, 12), UiKit.dp(this, 8));
-        return marker;
+    /** Rewrites the app bar's second line, dot included. */
+    private void setSubtitle(CharSequence value) {
+        subtitleView.setText(UiKit.live(this, value));
     }
 
-    private String statusLabel(MessageRecord message) {
+    /** A presence marker: centred, quiet, and in the same order as the messages around it. */
+    private View markerLine(MessageRecord message) {
+        return UiKit.marker(this, UiKit.clock(message.createdAtMillis()), message.text());
+    }
+
+    /**
+     * The line under the words: the clock, and for a message this phone sent, what became of it.
+     * A message that arrived carries the clock alone, because a receipt is something the sender
+     * waits for and the receiver is not owed.
+     */
+    private String metaLabel(MessageRecord message) {
+        String clock = UiKit.clock(message.createdAtMillis());
         if (message.incoming()) {
-            return roomMode() ? controller.displayName(message.peerId()) + " \u00b7 " : "received \u00b7 ";
+            return clock;
         }
         if (roomMode() && !message.parts().isEmpty()) {
             DeliveryLedger ledger = controller.receiptsFor(message);
             String counter = ledger.counter(message.id());
-            if (ledger.receivedCount(message.id()) > 0) {
-                return UiText.confirmed(counter) + " \u00b7 ";
-            }
-            return UiText.unconfirmed(counter) + " \u00b7 ";
+            String word = ledger.receivedCount(message.id()) > 0
+                    ? UiText.confirmed(counter) : UiText.unconfirmed(counter);
+            return word + " \u00b7 " + clock;
         }
-        return UiText.deliveryWord(message.state()) + " \u00b7 ";
+        return UiText.deliveryWord(message.state()) + " \u00b7 " + clock;
     }
 
     /**

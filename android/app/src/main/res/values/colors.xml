@@ -1,11 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="fn_background">#F7F5EF</color>
+    <!-- The page's palette, on the phone: paper behind, ink for anything this phone said, one
+         green dot for the mesh being alive. Names are the ones the whole app already uses. -->
+    <color name="fn_background">#FBF9F4</color>
     <color name="fn_surface">#FFFFFF</color>
-    <color name="fn_text">#191A17</color>
-    <color name="fn_muted">#62665C</color>
-    <color name="fn_accent">#286447</color>
-    <color name="fn_accent_soft">#DCEBDD</color>
-    <color name="fn_border">#DADDD2</color>
+    <color name="fn_text">#1B1913</color>
+    <color name="fn_ink_soft">#4D4739</color>
+    <color name="fn_muted">#7D7666</color>
+    <color name="fn_faint">#A29B8B</color>
+    <color name="fn_accent">#2C6B57</color>
+    <color name="fn_accent_soft">#EDE9DE</color>
+    <color name="fn_border">#E7E2D6</color>
+    <color name="fn_rule_soft">#F2EEE4</color>
+    <color name="fn_me">#1B1913</color>
+    <color name="fn_on_me">#F6F3EA</color>
+    <color name="fn_on_me_meta">#9C9587</color>
+    <color name="fn_avatar_hi">#E6E0D0</color>
+    <color name="fn_avatar_mid">#D3CAB4</color>
+    <color name="fn_avatar_lo">#C1B69C</color>
+    <color name="fn_avatar_ink">#6D6553</color>
     <color name="fn_warning">#8A4B12</color>
 </resources>

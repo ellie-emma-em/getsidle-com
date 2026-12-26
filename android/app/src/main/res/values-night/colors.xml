@@ -1,11 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="fn_background">#111410</color>
-    <color name="fn_surface">#1B201A</color>
-    <color name="fn_text">#F0F3EA</color>
-    <color name="fn_muted">#A8B0A1</color>
-    <color name="fn_accent">#8FD2A8</color>
+    <!-- The same paper-and-ink, after dark: the page's ink becomes the paper, and a message this
+         phone sent is the light thing in the room rather than the dark one. -->
+    <color name="fn_background">#12110E</color>
+    <color name="fn_surface">#1B1913</color>
+    <color name="fn_text">#F6F3EA</color>
+    <color name="fn_ink_soft">#D7D1C2</color>
+    <color name="fn_muted">#A39C8C</color>
+    <color name="fn_faint">#8A8374</color>
+    <color name="fn_accent">#7FBF9A</color>
     <color name="fn_accent_soft">#24382B</color>
-    <color name="fn_border">#394238</color>
+    <color name="fn_border">#2E2B25</color>
+    <color name="fn_rule_soft">#232019</color>
+    <color name="fn_me">#F6F3EA</color>
+    <color name="fn_on_me">#12110E</color>
+    <color name="fn_on_me_meta">#7A7364</color>
+    <color name="fn_avatar_hi">#3A362C</color>
+    <color name="fn_avatar_mid">#322E25</color>
+    <color name="fn_avatar_lo">#2A2720</color>
+    <color name="fn_avatar_ink">#A39C8C</color>
     <color name="fn_warning">#F0B06B</color>
 </resources>

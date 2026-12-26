@@ -89,7 +89,7 @@ debug variant is installable.
 | applicationId | `com.sidle.app` (debug: `.debug`) |
 | minSdk | 26 (Android 8.0) — the floor for the P-256 ECDH, foreground-service, and notification APIs used |
 | targetSdk / compileSdk | 36 |
-| version | 1.11.0 (code 24) — renamed from FaceNook; see DELIVERY.md |
+| version | 1.12.0 (code 25) — interface redrawn to match the site’s screens; 1.11.0 renamed the app from FaceNook. See DELIVERY.md |
 | dependencies | none (no AndroidX, no Play services, no network libraries) |
 | backup | disabled, with `data_extraction_rules` excluding everything from cloud backup and transfer |
 

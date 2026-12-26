@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -210,24 +211,22 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         LinearLayout header = UiKit.row(this);
         LinearLayout headerText = new LinearLayout(this);
         headerText.setOrientation(LinearLayout.VERTICAL);
-        TextView title = UiKit.text(this, "Sidle", 32f,
-                UiKit.color(this, R.color.fn_text), true);
-        headerText.addView(title);
+        headerText.addView(UiKit.wordmark(this, "Sidle"));
         TextView subtitle = UiKit.text(this, "Nearby. Private. Encrypted.",
-                14f, UiKit.color(this, R.color.fn_muted), false);
+                12.5f, UiKit.color(this, R.color.fn_muted), false);
+        subtitle.setPadding(0, UiKit.dp(this, 2), 0, 0);
         headerText.addView(subtitle);
         header.addView(headerText, UiKit.weighted());
         TextView badge = UiKit.chip(this, "BLE mesh");
         header.addView(badge);
         root.addView(header);
-        root.addView(UiKit.space(this, 18));
+        root.addView(UiKit.space(this, 16));
 
         LinearLayout nearbyCard = UiKit.card(this);
         LinearLayout nearbyHeader = UiKit.row(this);
         LinearLayout nearbyTitles = new LinearLayout(this);
         nearbyTitles.setOrientation(LinearLayout.VERTICAL);
-        nearbyTitles.addView(UiKit.text(this, "Nearby mode", 19f,
-                UiKit.color(this, R.color.fn_text), true));
+        nearbyTitles.addView(UiKit.heading(this, "Nearby mode"));
         nearbyTitles.addView(UiKit.text(this, "Discover and relay without a server",
                 13f, UiKit.color(this, R.color.fn_muted), false));
         nearbyHeader.addView(nearbyTitles, UiKit.weighted());
@@ -245,8 +244,7 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         root.addView(nearbyCard);
 
         LinearLayout guardCard = UiKit.card(this);
-        guardCard.addView(UiKit.text(this, "Driving guard", 19f,
-                UiKit.color(this, R.color.fn_text), true));
+        guardCard.addView(UiKit.heading(this, "Driving guard"));
         drivingText = UiKit.text(this, "", 13f, UiKit.color(this, R.color.fn_muted), false);
         drivingText.setPadding(0, UiKit.dp(this, 6), 0, UiKit.dp(this, 8));
         guardCard.addView(drivingText);
@@ -265,8 +263,7 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         LinearLayout peersHeader = UiKit.row(this);
         LinearLayout peersTitles = new LinearLayout(this);
         peersTitles.setOrientation(LinearLayout.VERTICAL);
-        peersTitles.addView(UiKit.text(this, "Nearby people", 19f,
-                UiKit.color(this, R.color.fn_text), true));
+        peersTitles.addView(UiKit.heading(this, "Nearby people"));
         peersTitles.addView(UiKit.text(this,
                 "Identity is a short hash. Exact location is never shown or transmitted.",
                 13f, UiKit.color(this, R.color.fn_muted), false));
@@ -324,8 +321,7 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         root.addView(peersCard);
 
         LinearLayout conversationsCard = UiKit.card(this);
-        conversationsCard.addView(UiKit.text(this, "Conversations", 19f,
-                UiKit.color(this, R.color.fn_text), true));
+        conversationsCard.addView(UiKit.heading(this, "Conversations"));
         Button newRoom = UiKit.button(this, getString(R.string.new_room), false);
         newRoom.setOnClickListener(view -> promptNewRoom());
         LinearLayout.LayoutParams newRoomParams = new LinearLayout.LayoutParams(
@@ -343,8 +339,7 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         root.addView(conversationsCard);
 
         LinearLayout interestsCard = UiKit.card(this);
-        interestsCard.addView(UiKit.text(this, "Your interests", 19f,
-                UiKit.color(this, R.color.fn_text), true));
+        interestsCard.addView(UiKit.heading(this, "Your interests"));
         interestsCard.addView(UiKit.text(this,
                 "Shared only with directly connected peers. Up to 12 short labels.",
                 13f, UiKit.color(this, R.color.fn_muted), false));
@@ -373,8 +368,7 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         root.addView(interestsCard);
 
         LinearLayout diagnosticsCard = UiKit.card(this);
-        diagnosticsCard.addView(UiKit.text(this, "Diagnostics", 19f,
-                UiKit.color(this, R.color.fn_text), true));
+        diagnosticsCard.addView(UiKit.heading(this, "Diagnostics"));
         diagnosticsText = UiKit.text(this, "", 12f,
                 UiKit.color(this, R.color.fn_muted), false);
         diagnosticsText.setPadding(0, UiKit.dp(this, 6), 0, 0);
@@ -383,8 +377,7 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         root.addView(diagnosticsCard);
 
         LinearLayout backupCard = UiKit.card(this);
-        backupCard.addView(UiKit.text(this, getString(R.string.backup_heading), 19f,
-                UiKit.color(this, R.color.fn_text), true));
+        backupCard.addView(UiKit.heading(this, getString(R.string.backup_heading)));
         backupCard.addView(UiKit.text(this, getString(R.string.backup_note), 13f,
                 UiKit.color(this, R.color.fn_muted), false));
         LinearLayout backupRow = UiKit.row(this);
@@ -405,8 +398,7 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         // a claim like any other phone's, and the footer underneath always keeps the hash: a name is a
         // courtesy, the hash is the identity.
         LinearLayout youCard = UiKit.card(this);
-        youCard.addView(UiKit.text(this, getString(R.string.you_heading), 19f,
-                UiKit.color(this, R.color.fn_text), true));
+        youCard.addView(UiKit.heading(this, getString(R.string.you_heading)));
         nameLine = UiKit.text(this, "", 15f, UiKit.color(this, R.color.fn_text), true);
         youCard.addView(nameLine);
         youCard.addView(UiKit.text(this, getString(R.string.you_note), 13f,
@@ -1167,66 +1159,128 @@ public final class MainActivity extends android.app.Activity implements MeshCont
      * permission to see a photo, and having a photo is not permission to send it.
      */
     private void showPeerSheet(final String peerId) {
-        PeerProfile profile = controller.profile(peerId);
+        final PeerProfile profile = controller.profile(peerId);
         final AlertDialog[] holder = new AlertDialog[1];
+        final String name = controller.displayName(peerId);
+        final byte[] photo = controller.photoOf(peerId);
+        final String digest = profile == null ? "" : profile.photoDigest();
+        final boolean blocked = controller.blocked().contains(peerId);
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(UiKit.dp(this, 20), UiKit.dp(this, 16), UiKit.dp(this, 20), UiKit.dp(this, 8));
+        body.setPadding(UiKit.dp(this, 18), UiKit.dp(this, 12),
+                UiKit.dp(this, 18), UiKit.dp(this, 8));
 
-        final byte[] photo = controller.photoOf(peerId);
+        // A face, or the letter of a name nobody signed: one circle either way, at the size this
+        // phone uses for its own, so the two cards read as the same fact about two people.
+        LinearLayout faceRow = UiKit.row(this);
+        faceRow.setGravity(Gravity.CENTER_HORIZONTAL);
+        int face = UiKit.dp(this, 72);
         if (photo != null) {
             ImageView portrait = new ImageView(this);
             portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            int size = UiKit.profileSize(this);
-            portrait.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+            portrait.setLayoutParams(new LinearLayout.LayoutParams(face, face));
             portrait.setImageBitmap(decodePhoto(photo));
-            portrait.setBackground(UiKit.rounded(this, UiKit.color(this, R.color.fn_surface), 16,
-                    UiKit.color(this, R.color.fn_border)));
-            body.addView(portrait);
+            GradientDrawable disc = new GradientDrawable();
+            disc.setShape(GradientDrawable.OVAL);
+            disc.setColor(UiKit.color(this, R.color.fn_surface));
+            disc.setStroke(UiKit.dp(this, 1), UiKit.color(this, R.color.fn_border));
+            portrait.setBackground(disc);
+            portrait.setClipToOutline(true);
+            faceRow.addView(portrait);
+        } else {
+            faceRow.addView(UiKit.avatar(this, name, 72));
         }
-        body.addView(UiKit.text(this, controller.displayName(peerId), 20f,
-                UiKit.color(this, R.color.fn_text), true));
-        TextView hash = UiKit.text(this, getString(R.string.peer_hash, shortHash(peerId)), 12f,
-                UiKit.color(this, R.color.fn_muted), false);
-        hash.setPadding(0, UiKit.dp(this, 2), 0, UiKit.dp(this, 6));
-        body.addView(hash);
-        if (profile != null && profile.hasVerifiedName()) {
-            body.addView(UiKit.text(this, getString(R.string.peer_verified), 12f,
-                    UiKit.color(this, R.color.fn_accent), false));
-        }
-        // What this phone has been told about the person, sorted, with the shared ones marked. An
-        // interest travels only over a direct connection, so an empty list means nothing was heard
-        // here rather than nothing exists there.
-        body.addView(UiKit.text(this, InterestCopy.heading(this), 13f,
-                UiKit.color(this, R.color.fn_accent), true));
-        Set<String> theirs = profile == null ? new LinkedHashSet<String>() : profile.interests();
-        for (String line : InterestCopy.lines(this, theirs, controller.localInterests())) {
-            TextView interest = UiKit.text(this, line, 13f,
-                    UiKit.color(this, R.color.fn_text), false);
-            interest.setPadding(0, UiKit.dp(this, 1), 0, UiKit.dp(this, 1));
-            body.addView(interest);
-        }
-        String digest = profile == null ? "" : profile.photoDigest();
+        body.addView(faceRow);
+
+        TextView nameView = UiKit.text(this, name, 20f, UiKit.color(this, R.color.fn_text), true);
+        nameView.setGravity(Gravity.CENTER);
+        nameView.setPadding(0, UiKit.dp(this, 12), 0, 0);
+        body.addView(nameView);
+
+        // The hash is the identity and the name is a courtesy, so both are here, and the hash is
+        // grouped four characters at a time: short enough for a sheet, long enough to read aloud
+        // when two people are checking it against two screens.
+        TextView hashView = UiKit.text(this, groupedHash(peerId), 11.5f,
+                UiKit.color(this, R.color.fn_faint), false);
+        hashView.setGravity(Gravity.CENTER);
+        hashView.setLetterSpacing(0.02f);
+        hashView.setPadding(0, UiKit.dp(this, 4), 0, 0);
+        body.addView(hashView);
+
+        // Two facts, and no more: whether the name is signed, and where the portrait stands.
+        LinearLayout facts = UiKit.facts(this);
+        LinearLayout.LayoutParams factsParams = UiKit.matchWrap();
+        factsParams.topMargin = UiKit.dp(this, 16);
+        body.addView(facts, factsParams);
+
+        boolean signed = profile != null && profile.hasVerifiedName();
+        UiKit.addFact(this, facts, getString(R.string.sheet_name),
+                signed ? profile.username() : getString(R.string.sheet_name_none), signed);
+
+        String photoState;
+        boolean photoHere = false;
         if (digest.isEmpty()) {
-            body.addView(UiKit.text(this, getString(R.string.peer_no_photo), 13f,
-                    UiKit.color(this, R.color.fn_muted), false));
+            photoState = getString(R.string.sheet_photo_none);
         } else if (photo != null) {
-            body.addView(UiKit.text(this, getString(R.string.peer_photo_here), 13f,
-                    UiKit.color(this, R.color.fn_accent), false));
+            photoState = getString(R.string.sheet_photo_here);
+            photoHere = true;
         } else {
             int arrived = controller.photoIncomingPieces(peerId);
             int total = controller.photoIncomingTotal(peerId);
             if (total > 0) {
-                body.addView(UiKit.text(this,
-                        getResources().getQuantityString(R.plurals.peer_photo_arriving, total,
-                                arrived, total),
-                        13f, UiKit.color(this, R.color.fn_accent), false));
+                photoState = getString(R.string.sheet_photo_arriving,
+                        Integer.valueOf(arrived), Integer.valueOf(total));
+                photoHere = true;
             } else {
-                body.addView(UiKit.text(this, getString(R.string.peer_photo_offered), 13f,
-                        UiKit.color(this, R.color.fn_muted), false));
-                Button ask = UiKit.button(this, getString(R.string.peer_request_photo), true);
+                photoState = getString(R.string.sheet_photo_not_sent);
+            }
+        }
+        UiKit.addFact(this, facts, getString(R.string.sheet_photo), photoState, photoHere);
+
+        // What this phone has been told about the person, and nothing else: an interest travels only
+        // over a direct connection, so an empty list means nothing was heard here.
+        body.addView(UiKit.space(this, 18));
+        body.addView(UiKit.eyebrow(this, InterestCopy.heading(this)));
+        Set<String> theirs = profile == null ? new LinkedHashSet<String>() : profile.interests();
+        for (String line : InterestCopy.lines(this, theirs, controller.localInterests())) {
+            TextView interest = UiKit.text(this, line, 13f,
+                    UiKit.color(this, R.color.fn_text), false);
+            interest.setPadding(0, UiKit.dp(this, 3), 0, 0);
+            body.addView(interest);
+        }
+
+        // The answers are stacked and the width of the sheet, because each one asks a different
+        // question and none of them is the obvious default: a photo is asked for, given, or declined,
+        // one at a time, and blocking is never announced to the phone it applies to.
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        actions.setPadding(0, UiKit.dp(this, 18), 0, 0);
+        body.addView(actions);
+
+        if (controller.photoRequestPending(peerId)) {
+            Button send = stackAction(getString(R.string.peer_send_photo), true, false);
+            send.setOnClickListener(view -> {
+                try {
+                    controller.sendPhotoTo(peerId);
+                } catch (RuntimeException failure) {
+                    Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
+                }
+                holder[0].dismiss();
+                updateState();
+            });
+            actions.addView(send);
+            Button notNow = stackAction(getString(R.string.peer_not_now), false, false);
+            notNow.setOnClickListener(view -> {
+                controller.declinePhotoRequest(peerId);
+                holder[0].dismiss();
+                updateState();
+            });
+            actions.addView(notNow);
+        } else {
+            if (!digest.isEmpty() && photo == null) {
+                Button ask = stackAction(getString(R.string.peer_request_photo), true, false);
                 ask.setOnClickListener(view -> {
                     try {
                         controller.requestPhoto(peerId);
@@ -1236,60 +1290,37 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                     holder[0].dismiss();
                     updateState();
                 });
-                body.addView(ask);
+                actions.addView(ask);
+            }
+            if (!controller.myPhotoDigest().isEmpty()) {
+                // No request is outstanding, so this is an offer rather than an answer: the photo is
+                // sent only if the button is pressed, and the peer still has to ask before anything
+                // is shown on their phone.
+                Button send = stackAction(getString(R.string.peer_send_photo), false, false);
+                send.setOnClickListener(view -> {
+                    try {
+                        controller.sendPhotoTo(peerId);
+                    } catch (RuntimeException failure) {
+                        Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                    holder[0].dismiss();
+                    updateState();
+                });
+                actions.addView(send);
             }
         }
 
-        if (controller.photoRequestPending(peerId)) {
-            body.addView(UiKit.text(this, getString(R.string.peer_asked_photo), 13f,
-                    UiKit.color(this, R.color.fn_warning), false));
-            Button send = UiKit.button(this, getString(R.string.peer_send_photo), true);
-            send.setOnClickListener(view -> {
-                try {
-                    controller.sendPhotoTo(peerId);
-                } catch (RuntimeException failure) {
-                    Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                }
-                holder[0].dismiss();
-                updateState();
-            });
-            body.addView(send);
-            Button notNow = UiKit.button(this, getString(R.string.peer_not_now), false);
-            notNow.setOnClickListener(view -> {
-                controller.declinePhotoRequest(peerId);
-                holder[0].dismiss();
-                updateState();
-            });
-            body.addView(notNow);
-        } else if (!controller.myPhotoDigest().isEmpty()) {
-            // No request is outstanding, so this is an offer rather than an answer: the photo is sent only
-            // if the button is pressed, and the peer still has to ask before anything is shown there.
-            Button send = UiKit.button(this, getString(R.string.peer_send_photo), false);
-            send.setOnClickListener(view -> {
-                try {
-                    controller.sendPhotoTo(peerId);
-                } catch (RuntimeException failure) {
-                    Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                }
-                holder[0].dismiss();
-                updateState();
-            });
-            body.addView(send);
-        }
-
-        final boolean blocked = controller.blocked().contains(peerId);
-        LinearLayout actions = UiKit.row(this);
-        actions.setPadding(0, UiKit.dp(this, 10), 0, 0);
         if (profile != null && profile.hasPublicKey() && !blocked) {
-            Button chat = UiKit.button(this, "Chat", false);
+            Button chat = stackAction(getString(R.string.chat), false, false);
             chat.setOnClickListener(view -> {
                 holder[0].dismiss();
                 openChat(peerId);
             });
             actions.addView(chat);
         }
-        Button block = UiKit.button(this,
-                blocked ? getString(R.string.unblock) : getString(R.string.peer_block), false);
+        Button block = stackAction(
+                blocked ? getString(R.string.unblock) : getString(R.string.peer_block),
+                false, true);
         block.setOnClickListener(view -> {
             if (blocked) {
                 controller.unblock(peerId);
@@ -1299,11 +1330,9 @@ public final class MainActivity extends android.app.Activity implements MeshCont
             holder[0].dismiss();
             updateState();
         });
-        LinearLayout.LayoutParams blockParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blockParams.leftMargin = UiKit.dp(this, 6);
-        actions.addView(block, blockParams);
-        body.addView(actions);
+        actions.addView(block);
+
+        body.addView(UiKit.note(this, getString(R.string.sheet_note)));
 
         scroll.addView(body);
         holder[0] = new AlertDialog.Builder(this)
@@ -1311,6 +1340,32 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                 .setNegativeButton(R.string.close, null)
                 .create();
         holder[0].show();
+    }
+
+    /** One answer, the width of the sheet. Muted is for the action that takes something away. */
+    private Button stackAction(String label, boolean primary, boolean muted) {
+        Button button = UiKit.button(this, label, primary);
+        if (muted) {
+            button.setTextColor(UiKit.color(this, R.color.fn_faint));
+        }
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = UiKit.dp(this, 8);
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    /** The hash four characters at a time, which is how it gets read out loud. */
+    private String groupedHash(String identityHash) {
+        String head = identityHash.length() <= 20 ? identityHash : identityHash.substring(0, 20);
+        StringBuilder grouped = new StringBuilder();
+        for (int start = 0; start < head.length(); start += 4) {
+            if (grouped.length() > 0) {
+                grouped.append('\u00b7');
+            }
+            grouped.append(head, start, Math.min(head.length(), start + 4));
+        }
+        return grouped.toString();
     }
 
     /** The first eight characters of an identity hash, which is what fits on a row. */

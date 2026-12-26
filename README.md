@@ -23,7 +23,7 @@ suite, and creates `build/sidle-core.jar`. The test report is saved to `build/te
 
 ## What is in the tree today
 
-The Android app in `android/` is Sidle 1.11.0. The app was called FaceNook until this release; the
+The Android app in `android/` is Sidle 1.12.0. The app was called FaceNook until 1.11.0; the
 name, the package (`com.sidle.app`) and every identifier the app writes or puts on the air were changed
 together, so 1.11.0 is a fresh install rather than an update of a 1.10.0 phone, and a Sidle phone does
 not interoperate with a FaceNook one. The protocol below is the same protocol; only the names in it
