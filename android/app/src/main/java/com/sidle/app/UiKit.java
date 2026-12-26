@@ -168,8 +168,8 @@ final class UiKit {
         button.setAllCaps(false);
         button.setTextSize(14f);
         // 48 dp is the smallest touch target that stays reachable with one thumb; 40 dp was a miss.
-        button.setMinHeight(dp(context, 46));
-        button.setMinimumHeight(dp(context, 46));
+        button.setMinHeight(dp(context, 48));
+        button.setMinimumHeight(dp(context, 48));
         button.setPadding(dp(context, 14), dp(context, 4), dp(context, 14), dp(context, 4));
         button.setStateListAnimator(null);
         if (primary) {
