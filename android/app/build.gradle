@@ -61,16 +61,6 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
-    packaging {
-        resources {
-            // Bouncy Castle ships message bundles and OSGi manifests for parts of the library the app never
-            // calls. They are Java resources inside the jar, so R8 drops the code but leaves the files; they
-            // cost about 19 KB of APK and nothing at runtime with the lightweight API in use.
-            excludes += ["META-INF/*.kotlin_module", "META-INF/versions/**/OSGI-INF/**",
-                         "META-INF/LICENSE*", "META-INF/NOTICE*", "org/bouncycastle/**"]
-        }
-    }
-
     testOptions {
         unitTests {
             includeAndroidResources = true
@@ -85,11 +75,8 @@ android {
 }
 
 dependencies {
-    // Post-quantum half of the DM handshake. Bouncy Castle is the reference Java implementation of ML-KEM
-    // (FIPS 203) and the only well-tested one that works from Java 8 on any Android version, so the app does
-    // not have to guess what each phone's platform provider offers. Used through its lightweight API, never
-    // registered as a JCA provider, so it cannot clash with the platform's cut-down "BC" entry.
-    implementation "org.bouncycastle:bcprov-jdk18on:1.87"
+    // No runtime dependency at all: the crypto the app uses is the platform's own P-256, HKDF-SHA256,
+    // AES-GCM and ECDSA through CryptoBox. JUnit and Robolectric are test-only.
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.robolectric:robolectric:4.14.1"
 }
