@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fn_background">#111410</color>
+    <color name="fn_surface">#1B201A</color>
+    <color name="fn_text">#F0F3EA</color>
+    <color name="fn_muted">#A8B0A1</color>
+    <color name="fn_accent">#8FD2A8</color>
+    <color name="fn_accent_soft">#24382B</color>
+    <color name="fn_border">#394238</color>
+    <color name="fn_warning">#F0B06B</color>
+</resources>

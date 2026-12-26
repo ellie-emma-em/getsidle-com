@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only additions. The release manifest is untouched: nothing here is shipped, and the
+  self-test activity is not reachable in a release build because it is not compiled into one.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+
+        <activity
+            android:name=".SelfTestActivity"
+            android:exported="true" />
+
+    </application>
+
+</manifest>

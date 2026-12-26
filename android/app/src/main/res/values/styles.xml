@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Everything the theme says on every supported version. The version-specific files add the items
+         that only exist later, so nothing is duplicated. -->
+    <style name="Theme.Sidle.Base" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/fn_background</item>
+        <item name="android:colorAccent">@color/fn_accent</item>
+        <item name="android:statusBarColor">@color/fn_background</item>
+        <item name="android:navigationBarColor">@color/fn_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.Sidle" parent="Theme.Sidle.Base" />
+</resources>

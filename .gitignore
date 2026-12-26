@@ -1,0 +1,8 @@
+build/
+.gradle/
+.idea/
+*.class
+local.properties
+signing/
+*.zip
+!android/gradle/wrapper/gradle-wrapper.jar

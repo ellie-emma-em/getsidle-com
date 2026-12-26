@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sidle</string>
+    <string name="notification_channel_nearby">Nearby discovery</string>
+    <string name="notification_channel_messages">Messages</string>
+    <string name="notification_title">Sidle is discoverable</string>
+    <string name="notification_text">Looking for nearby peers over Bluetooth</string>
+    <string name="notification_room_title">%1$s · peer %2$s</string>
+    <string name="notification_message_title">Message from %1$s</string>
+
+    <!-- Startup and diagnostics. -->
+    <string name="copied">Copied</string>
+    <string name="copy_details">Copy details</string>
+    <string name="run_device_diagnostics">Run device diagnostics</string>
+    <string name="startup_failure_clip">Sidle startup failure</string>
+    <string name="startup_help">If this happened on the very first launch, nothing was saved yet: uninstall and install again, or use Clear storage, and no identity is lost. Once you have messages, clearing app data destroys this installation\'s identity and history.</string>
+
+    <!-- The nearby switch, the guard, and the one-line summary under it. -->
+    <string name="status_starting">Starting nearby mode…</string>
+    <plurals name="fresh_peers">
+        <item quantity="one">%1$d fresh peer</item>
+        <item quantity="other">%1$d fresh peers</item>
+    </plurals>
+    <plurals name="queued_envelopes">
+        <item quantity="one">%1$d envelope</item>
+        <item quantity="other">%1$d envelopes</item>
+    </plurals>
+    <plurals name="relays_queued">
+        <item quantity="one">%1$d relay queued</item>
+        <item quantity="other">%1$d relays queued</item>
+    </plurals>
+    <string name="metrics_line">%1$s · %2$s · %3$s · battery %4$s</string>
+    <string name="driving_switch">I\'m driving (pause messaging and relaying)</string>
+    <string name="driving_active">Driving detected. Messaging, relaying, and interest changes are paused.</string>
+    <string name="driving_speed">Automatic guard active at %1$s m/s. This is a speed reading only.</string>
+    <string name="driving_manual_only">No speed reading. Use the manual switch if you are driving; automatic pause cannot be guaranteed without it.</string>
+    <string name="you_heading">You</string>
+    <string name="you_named">%1$s · %2$s</string>
+    <string name="you_unnamed">No name yet · %1$s</string>
+    <string name="you_note">A name is signed with this phone\'s key and shown on other phones. It never replaces the identity above: decisions are still made by hash.</string>
+    <string name="name_button">Set your name</string>
+    <string name="name_title">Your name</string>
+    <string name="name_note">Up to 32 characters. Other phones check the signature before showing it.</string>
+    <string name="name_hint">e.g. Ruth</string>
+    <string name="name_save">Save</string>
+    <string name="identity_footer">Identity %1$s · no account · no server · no coordinates stored</string>
+
+    <!-- Room rows on the home screen. -->
+    <string name="no_conversations">No direct conversations yet. The open room above reaches everyone in range.</string>
+    <string name="nearby_title">Nearby</string>
+    <string name="open_room_preview">Everyone in range, no invite needed</string>
+    <string name="open_room_row_subtitle">%1$s · open to everyone nearby · no invite needed</string>
+    <string name="open">Open</string>
+    <string name="new_room">New room</string>
+    <string name="rooms_note">A room is a channel: anybody in range can join it and leave it, without an invitation, and everybody in it reads what is said. A private chat is two people, by invitation and answer, and it is the only thing here that is encrypted.</string>
+    <string name="rooms_in_range">Rooms in range</string>
+    <string name="rooms_in_range_note">Announced by phones you can reach. Join any of them; no invitation is needed, and nothing said in a room is encrypted.</string>
+    <string name="room_announced_by">%1$s \u00b7 heard %2$s</string>
+    <string name="join">Join</string>
+    <string name="rejoin_room">Join again</string>
+    <string name="new_room_title">New room</string>
+    <string name="room_name_hint">Room name</string>
+    <string name="create">Create</string>
+    <string name="invitation_from">Invitation from peer %1$s</string>
+    <string name="accept">Accept</string>
+    <string name="decline">Decline</string>
+    <!-- A room is a channel for the people in it. It is not a vault, and 1.10.0 removes room keys
+         altogether, so no room says it is encrypted: only a one-to-one chat is. -->
+    <plurals name="room_members">
+        <item quantity="one">%1$d member</item>
+        <item quantity="other">%1$d members</item>
+    </plurals>
+    <string name="no_messages_yet">No messages yet</string>
+
+    <!-- One transcript. -->
+    <string name="unknown_room">Unknown room</string>
+    <string name="unknown_conversation">Unknown conversation</string>
+    <string name="no_one_else_nearby">no one else nearby</string>
+    <plurals name="others_nearby">
+        <item quantity="one">%1$d other phone nearby</item>
+        <item quantity="other">%1$d other phones nearby</item>
+    </plurals>
+    <string name="open_room_subtitle">%1$s · open to everyone nearby</string>
+    <string name="guard_driving">Driving: sending is paused. Messages already queued are held.</string>
+    <string name="guard_open_empty">Nobody else is in range yet. Keep Sidle open on both phones; this room cannot be renamed and needs no invite.</string>
+    <string name="guard_room_alone">Nobody else in this room can be heard right now. Keep Sidle open on their phone too.</string>
+    <string name="guard_not_member">You are not in this room any more. Its history stays on this phone.</string>
+    <string name="guard_offline">Nearby mode is off. Turn it on to be heard.</string>
+    <string name="guard_offline_queued">Nearby mode is off. Messages can be queued and sent when it is on.</string>
+    <string name="guard_move_close">Move close to this peer for a direct sync before sending. Only a directly observed public key can be encrypted to.</string>
+    <string name="dm_subtitle_ready">end-to-end encrypted · store-and-forward</string>
+    <string name="dm_subtitle_nokey">relayed peer · no public key yet</string>
+    <string name="open_room_input_hint">Message everyone nearby</string>
+    <string name="room_input_hint">Message the room</string>
+    <string name="dm_input_hint">Encrypted message</string>
+    <string name="send">Send</string>
+    <string name="clear">Clear</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="clear_room_title">Clear this transcript?</string>
+    <string name="clear_room_message">This removes the local transcript of this room on this phone. Everyone else keeps theirs, and nothing already delivered is recalled.</string>
+    <string name="clear_conversation_title">Clear conversation?</string>
+    <string name="clear_conversation_message">This removes the local message history for this peer. It does not recall messages already delivered.</string>
+    <string name="empty_room">This is the open room. Everyone in range is already in it, so there is nothing to accept and the name is fixed.
+
+Every phone in range can read what is said here, so this is a room rather than a whisper: only a one-to-one chat is encrypted end to end. When someone leaves range they are marked out of the transcript until they are back.</string>
+    <string name="empty_private_room">Nothing said here yet.
+
+A room is a channel: anybody in range can join it, everyone in it reads what is said, and no room is encrypted — only a one-to-one chat is. Being out of range does not remove anybody — only Leave does.</string>
+    <string name="empty_private_chat">Nothing said here yet.
+
+A private chat is two people who agreed to it. The key is exchanged when the invitation is accepted, and the words are sealed with it until one of you leaves or blocks the other.</string>
+    <string name="dm_sealed_suffix">%1$s \u00b7 encrypted</string>
+    <string name="dm_pending_suffix">%1$s \u00b7 waiting</string>
+    <string name="empty_conversation">No messages yet.
+
+Messages are sealed on this phone, queued for the nearby mesh, and relayed by other Sidle phones. No server, account, or phone number is involved.</string>
+
+    <!-- The member sheet. -->
+    <!-- The room roster: who decided to be here, and who this phone can hear at this moment. -->
+    <string name="roster_heading_count">Members \u00b7 %1$d of %2$d in range now</string>
+    <string name="roster_in_range">" \u00b7 in range now"</string>
+    <string name="roster_out_of_range">" \u00b7 out of range"</string>
+    <string name="roster_note">In range means this phone could hear them in the last three minutes. People move, so this changes.</string>
+    <string name="you">You</string>
+    <!-- The room roster: who decided to be here, and who this phone can hear at this moment. -->
+    <string name="invited_heading">Invited, not yet answered</string>
+    <string name="left_heading">Left</string>
+    <string name="rename_room">Rename this room</string>
+    <string name="invite_someone">Invite someone</string>
+    <string name="remove_member">Remove a member</string>
+    <string name="leave_room">Leave this room</string>
+    <string name="rename">Rename</string>
+    <string name="leave">Leave</string>
+    <string name="confirm_leave_title">Leave %1$s?</string>
+    <string name="confirm_leave_message">The room stays on the other phones and their history is untouched. This phone keeps what it already has but cannot read new messages.</string>
+    <string name="nobody_to_invite">Nobody new to invite. Sidle must have met a phone once — in the open room or a direct chat — before it can invite it.</string>
+    <string name="pick_member">Remove which member?</string>
+
+    <!-- blocking, hiding, invitations that went unanswered -->
+    <string name="guard_blocked">You blocked this phone. Nothing it sends is opened. Tap the title to unblock.</string>
+    <string name="peer_actions_title">This phone</string>
+    <string name="block_phone">Block this phone</string>
+    <string name="unblock_phone">Unblock this phone</string>
+    <string name="blocked_heading">Blocked phones</string>
+    <string name="unblock">Unblock</string>
+    <string name="hide_member">Hide a member\'s messages</string>
+    <string name="show_member">Show hidden members</string>
+    <string name="pick_hidden_member">Which member?</string>
+    <string name="nobody_hidden">Nobody is hidden in this room.</string>
+    <string name="hidden_marker">" \u00b7 hidden"</string>
+    <string name="invite_still_waiting">Still waiting for an answer</string>
+    <string name="invite_lost">No answer yet — the invitation may have been lost</string>
+
+    <!-- backup -->
+    <string name="backup_heading">Backup</string>
+    <string name="backup_note">A backup is one plain JSON file of this phone\'s messages, rooms, peer keys and the key a private chat of two holds. Sidle does not encrypt it: it can read every conversation this phone can read, so keep it somewhere you trust, or skip it.</string>
+    <string name="export_backup">Export backup</string>
+    <string name="restore_backup">Restore backup</string>
+    <string name="backup_exported">Backup written.</string>
+    <string name="backup_export_failed">That file could not be written.</string>
+    <string name="backup_restored">Restored %1$s.</string>
+    <string name="backup_restore_failed">That file is not a Sidle backup.</string>
+    <string name="turn_off">Turn off</string>
+    <!-- 1.7.0: one person's sheet, portraits, and groups kept on this phone. -->
+    <string name="select_people">Select</string>
+    <plurals name="selection_count">
+        <item quantity="one">%1$d person selected</item>
+        <item quantity="other">%1$d people selected</item>
+    </plurals>
+    <string name="selection_tick">Select %1$s</string>
+    <string name="selection_empty">Tick somebody in Nearby first.</string>
+    <string name="selection_room">Create room</string>
+    <string name="selection_private_chat">Private chat</string>
+    <string name="selection_private_one">A private chat is two people. Select exactly one person.</string>
+    <string name="selection_private_sent">Private chat started. It becomes readable when they accept, and it ends when one of you leaves or blocks the other.</string>
+    <string name="selection_room_title">Name the room</string>
+    <string name="selection_room_created">Room created. Welcomed: %1$d.</string>
+    <string name="selection_invite">Invite to room</string>
+    <string name="selection_invite_title">Invite the selected people to which room?</string>
+    <string name="selection_invited">Invited: %1$d.</string>
+    <string name="selection_group">Save group</string>
+    <string name="selection_group_title">Name the group</string>
+    <string name="selection_group_save">Save</string>
+
+    <string name="peer_info">Info</string>
+    <string name="info_about">Info about %1$s</string>
+    <string name="chat">Chat</string>
+    <string name="chat_with">Chat with %1$s</string>
+    <string name="peer_hash">Identity %1$s</string>
+    <string name="peer_verified">Name signed by this identity</string>
+    <string name="peer_interests_heading">Interests</string>
+    <string name="peer_interests_unknown">Nothing heard about this person yet. Interests travel only over a direct connection, so this fills in after you have met nearby.</string>
+    <string name="peer_interests_shared">%1$s · you share this</string>
+    <string name="peer_no_photo">No photo published.</string>
+    <string name="peer_photo_offered">A photo is published. It is not sent until asked for.</string>
+    <string name="peer_photo_here">Photo already on this phone.</string>
+    <!-- The count the noun agrees with is the total, which is what the quantity picks. -->
+    <plurals name="peer_photo_arriving">
+        <item quantity="one">Arriving: %1$d of %2$d piece.</item>
+        <item quantity="other">Arriving: %1$d of %2$d pieces.</item>
+    </plurals>
+    <string name="peer_request_photo">Ask for photo</string>
+    <string name="peer_send_photo">Send my photo</string>
+    <string name="peer_not_now">Not now</string>
+    <string name="peer_asked_photo">This person asked for your photo.</string>
+    <string name="peer_block">Block</string>
+
+    <string name="groups_heading">Groups on this phone</string>
+    <plurals name="group_people">
+        <item quantity="one">%1$d person · kept here only</item>
+        <item quantity="other">%1$d people · kept here only</item>
+    </plurals>
+    <string name="group_invite">Invite</string>
+    <string name="group_remove">Remove</string>
+    <string name="group_remove_title">Remove this group?</string>
+    <string name="group_remove_note">%1$s is a list on this phone. Removing it sends nothing and leaves every room as it is.</string>
+    <string name="group_pick_room">Invite %1$s to which room?</string>
+    <string name="group_no_room">There is no room to invite them to yet. Create one first.</string>
+    <string name="group_invited">Invited: %1$d. The rest were already in the room, already invited, or blocked.</string>
+    <string name="group_name_hint">Group name</string>
+
+    <string name="photo_choose">Choose photo</string>
+    <string name="photo_remove">Remove photo</string>
+    <string name="photo_published">Published. People can ask for it.</string>
+    <string name="photo_missing">This phone announces a photo but no longer holds the file.</string>
+    <string name="photo_none">No photo. Nothing about a portrait leaves this phone until it is asked for.</string>
+    <string name="photo_needs_name">A photo travels inside a signed profile, so choose a name first.</string>
+    <string name="photo_unreadable">That file could not be read as an image.</string>
+    <string name="photo_refused">That image could not be shrunk enough to send.</string>
+    <string name="photo_saved">Photo published.</string>
+</resources>

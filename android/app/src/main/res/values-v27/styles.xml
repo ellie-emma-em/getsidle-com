@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark navigation icons, for the light navigation bar this app uses. The attribute arrived in 27,
+         which is why it lives here rather than in the shared theme. -->
+    <style name="Theme.Sidle" parent="Theme.Sidle.Base">
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>
