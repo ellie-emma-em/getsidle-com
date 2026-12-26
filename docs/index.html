@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidle — a messenger with no internet permission</title>
+<meta name="description" content="Sidle passes messages between Android phones over Bluetooth. No account, no server, no signal. 151 KB, open source, Android 8.0 and up.">
+<meta name="theme-color" content="#f3f0e9">
+<meta property="og:title" content="Sidle — a messenger with no internet permission">
+<meta property="og:description" content="Messages travel phone to phone over Bluetooth. No account, no server, no signal.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2315130f'/%3E%3Ccircle cx='10' cy='21' r='2.6' fill='%23f3f0e9'/%3E%3Ccircle cx='22' cy='11' r='2.6' fill='%23f3f0e9'/%3E%3Cpath d='M12 19 L20 13' stroke='%23a83a1c' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="wordmark" href="#top"><b>sidle</b><span>1.11.0</span></a>
+    <nav class="site">
+      <a href="#travels">How it travels</a>
+      <a href="#shapes">The shapes</a>
+      <a href="#refuses">What it refuses</a>
+      <a href="#cannot">The limits</a>
+      <a class="cta" href="https://github.com/ellie-emma-em/getsidle-com/releases/latest">Get the APK</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- hero -->
+  <section class="hero">
+    <div class="wrap grid">
+      <div>
+        <p class="label">Android · offline · open source</p>
+        <h1>A messenger with <em>no internet permission</em>.</h1>
+        <p class="lede">Sidle passes messages between phones over Bluetooth — phone to phone, in the room you are already standing in. No account to create, no server to trust, no signal to wait for.</p>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/ellie-emma-em/getsidle-com/releases/latest">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3-3-3M2.5 13h11"/></svg>
+            Download the APK
+          </a>
+          <a class="btn ghost" href="https://github.com/ellie-emma-em/getsidle-com">Read the source</a>
+        </div>
+        <p class="small hero-note">Android 8.0 and up. Sideloaded, because no store will list an app that never opens a socket.</p>
+      </div>
+
+      <div class="mesh-panel" aria-hidden="true">
+        <div class="mesh-label"><span>mesh · no server</span><span>7 phones</span></div>
+        <svg viewBox="0 0 420 470" role="presentation">
+          <defs>
+            <linearGradient id="relay" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0" stop-color="#a83a1c" stop-opacity="0.25"/>
+              <stop offset="0.5" stop-color="#c9542f" stop-opacity="1"/>
+              <stop offset="1" stop-color="#a83a1c" stop-opacity="0.35"/>
+            </linearGradient>
+          </defs>
+          <g stroke="#efece3" stroke-opacity="0.13" stroke-width="1" fill="none">
+            <path d="M58 410 L148 330"/>
+            <path d="M148 330 L252 362"/>
+            <path d="M252 362 L330 268"/>
+            <path d="M148 330 L206 214"/>
+            <path d="M206 214 L112 148"/>
+            <path d="M206 214 L292 132"/>
+            <path d="M292 132 L330 268"/>
+            <path d="M112 148 L292 132"/>
+            <path d="M330 268 L356 178"/>
+            <path d="M252 362 L206 214"/>
+            <path d="M112 148 L148 330"/>
+            <path d="M58 410 L252 362"/>
+          </g>
+          <path d="M58 410 L148 330 L206 214 L292 132 L330 268" stroke="url(#relay)" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-dasharray="5 9" class="relay"/>
+          <g fill="#efece3">
+            <circle cx="58" cy="410" r="5"/>
+            <circle cx="148" cy="330" r="3.6" fill-opacity="0.7"/>
+            <circle cx="252" cy="362" r="3.6" fill-opacity="0.7"/>
+            <circle cx="206" cy="214" r="3.6" fill-opacity="0.7"/>
+            <circle cx="112" cy="148" r="3.2" fill-opacity="0.45"/>
+            <circle cx="292" cy="132" r="3.6" fill-opacity="0.7"/>
+            <circle cx="330" cy="268" r="5"/>
+            <circle cx="356" cy="178" r="2.6" fill-opacity="0.35"/>
+          </g>
+          <g fill="none" stroke="#c9542f" stroke-width="1.2">
+            <circle cx="58" cy="410" r="12" stroke-opacity="0.9"/>
+            <circle cx="330" cy="268" r="12" stroke-opacity="0.9"/>
+          </g>
+          <g font-family="Inter, sans-serif" font-size="10" fill="#efece3" fill-opacity="0.45" letter-spacing="0.08em">
+            <text x="28" y="438">9f2a</text>
+            <text x="300" y="296">41c7</text>
+            <text x="176" y="200">carried</text>
+          </g>
+        </svg>
+        <p class="mesh-foot"><b>Every phone is a relay.</b> A message that is not for you is carried one hop further, once, and never twice.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- spec strip -->
+  <div class="specs">
+    <div class="wrap">
+      <div><span class="n">0</span><span class="t">servers</span></div>
+      <div><span class="n">0</span><span class="t">accounts</span></div>
+      <div><span class="n">151 KB</span><span class="t">the whole app</span></div>
+      <div><span class="n">8.0+</span><span class="t">Android</span></div>
+    </div>
+  </div>
+
+  <!-- 01 travels -->
+  <section class="chapter" id="travels">
+    <div class="wrap split">
+      <div class="rail">
+        <span class="num">01</span>
+        <span class="kicker">How a message actually moves</span>
+      </div>
+      <div class="reveal">
+        <p class="label">Bluetooth, quietly</p>
+        <h2>Nothing central. Bluetooth does the walking.</h2>
+        <div class="prose cols">
+          <div>
+            <p>Each phone advertises a short frame — who it is, what it is interested in — and listens for its neighbours' frames in the same window. Messages that are not yours are carried one hop further, tagged so they are never carried twice.</p>
+            <p>That is the entire network: no router, no broker, no directory server, nothing to keep alive on somebody else's bill.</p>
+          </div>
+          <div>
+            <p><strong>In range means reachable, not close.</strong> Two phones at opposite ends of a carriage can talk through the phone in the middle, and the app shows the same room to everyone who can be reached that way.</p>
+            <p>One hundred and eighty seconds of silence is treated as gone, and a marker is written into the room's transcript so nobody has to guess when it happened.</p>
+          </div>
+        </div>
+
+        <figure class="hops">
+          <svg viewBox="0 0 880 210" role="img" aria-label="Three phones: a message is handed to a phone in the middle, which carries it until the third phone is reachable.">
+            <g fill="none" stroke="#15130f" stroke-width="1.3">
+              <rect x="64" y="52" width="64" height="102" rx="10" stroke-opacity="0.9"/>
+              <rect x="408" y="52" width="64" height="102" rx="10" stroke-opacity="0.55"/>
+              <rect x="752" y="52" width="64" height="102" rx="10" stroke-opacity="0.9"/>
+              <path d="M74 60 h44" stroke-opacity="0.18"/>
+              <path d="M418 60 h44" stroke-opacity="0.14"/>
+              <path d="M762 60 h44" stroke-opacity="0.18"/>
+            </g>
+            <g stroke="#2c6b57" stroke-width="1.4" fill="none" stroke-linecap="round">
+              <path d="M128 104 h60"/>
+              <path d="M188 104 h220" stroke-dasharray="3 7" stroke-opacity="0.75"/>
+              <path d="M472 104 h60"/>
+              <path d="M532 104 h220" stroke-dasharray="3 7" stroke-opacity="0.75"/>
+            </g>
+            <g fill="#2c6b57">
+              <path d="M184 100 l7 4 -7 4 z"/>
+              <path d="M528 100 l7 4 -7 4 z"/>
+              <path d="M404 100 l7 4 -7 4 z"/>
+              <path d="M748 100 l7 4 -7 4 z"/>
+            </g>
+            <g fill="#a83a1c">
+              <rect x="268" y="99" width="12" height="9" rx="1.5"/>
+              <rect x="612" y="99" width="12" height="9" rx="1.5"/>
+            </g>
+            <g font-family="Inter, sans-serif" font-size="9.5" letter-spacing="0.12em" fill="#2c6b57">
+              <text x="230" y="44">HANDED OVER</text>
+              <text x="574" y="44">CARRIED</text>
+            </g>
+            <g font-family="Inter, sans-serif" font-size="9.5" letter-spacing="0.12em" fill="#857d6c">
+              <text x="230" y="140" fill-opacity="0.9">face to face</text>
+              <text x="574" y="140" fill-opacity="0.9">then handed on</text>
+            </g>
+            <g font-family="Inter, sans-serif" font-size="10" letter-spacing="0.14em" fill="#15130f" fill-opacity="0.8">
+              <text x="64" y="182">YOU</text>
+              <text x="408" y="182">A STRANGER'S POCKET</text>
+              <text x="744" y="182">THEM</text>
+            </g>
+            <g font-family="Inter, sans-serif" font-size="9" letter-spacing="0.1em" fill="#15130f" fill-opacity="0.35">
+              <text x="64" y="198">SENDS</text>
+              <text x="408" y="198">RELAYS ONCE</text>
+              <text x="744" y="198">RECEIVES</text>
+            </g>
+          </svg>
+          <figcaption>
+            <span class="key"><span class="solid"></span>handed over face to face</span>
+            <span class="key"><span class="dash"></span>carried until the next phone is reachable</span>
+            <span class="key">no server anywhere in the path</span>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 shapes -->
+  <section class="chapter" id="shapes">
+    <div class="wrap split">
+      <div class="rail">
+        <span class="num">02</span>
+        <span class="kicker">Three shapes of conversation</span>
+      </div>
+      <div class="reveal">
+        <p class="label">One app</p>
+        <h2>An open room, rooms you make, and a chat with exactly one other person.</h2>
+        <div class="shapes">
+          <article class="shape">
+            <svg class="icon" viewBox="0 0 64 44" fill="none" aria-hidden="true">
+              <g stroke="#15130f" stroke-width="1.2" stroke-opacity="0.45">
+                <path d="M16 14 L34 10 L50 20 L44 34 L28 30 Z"/>
+                <path d="M16 14 L28 30 M34 10 L44 34 M50 20 L28 30"/>
+              </g>
+              <g fill="#15130f">
+                <circle cx="16" cy="14" r="2.4" fill-opacity="0.55"/>
+                <circle cx="34" cy="10" r="2" fill-opacity="0.35"/>
+                <circle cx="50" cy="20" r="2.4" fill-opacity="0.55"/>
+                <circle cx="44" cy="34" r="2" fill-opacity="0.35"/>
+                <circle cx="28" cy="30" r="2" fill-opacity="0.35"/>
+              </g>
+              <circle cx="34" cy="22" r="3.4" fill="#a83a1c"/>
+            </svg>
+            <h3>Nearby</h3>
+            <p>Every phone within reach is already in it. The open room, no invitation, no key: the corridor, the carriage, the queue for the gig.</p>
+            <span class="tag">open · unencrypted by design</span>
+          </article>
+
+          <article class="shape">
+            <svg class="icon" viewBox="0 0 64 44" fill="none" aria-hidden="true">
+              <rect x="8" y="8" width="34" height="26" rx="3" stroke="#15130f" stroke-width="1.2" stroke-opacity="0.3"/>
+              <rect x="22" y="14" width="34" height="26" rx="3" fill="#f3f0e9" stroke="#15130f" stroke-width="1.2" stroke-opacity="0.6"/>
+              <path d="M28 22 h20 M28 27 h13" stroke="#15130f" stroke-width="1.4" stroke-opacity="0.4" stroke-linecap="round"/>
+              <circle cx="28" cy="33" r="2.2" fill="#a83a1c"/>
+            </svg>
+            <h3>Rooms</h3>
+            <p>Name one, invite a phone whose key you already hold, and wait for a yes. The id never changes when the name does; a phone that leaves reads what it had and nothing after.</p>
+            <span class="tag">invitation · a key of its own</span>
+          </article>
+
+          <article class="shape">
+            <svg class="icon" viewBox="0 0 64 44" fill="none" aria-hidden="true">
+              <path d="M12 22 h40" stroke="#15130f" stroke-width="1.2" stroke-opacity="0.35"/>
+              <circle cx="12" cy="22" r="3.4" fill="#15130f"/>
+              <circle cx="52" cy="22" r="3.4" fill="#15130f"/>
+              <rect x="24" y="15" width="16" height="12" rx="1.6" fill="#f3f0e9" stroke="#15130f" stroke-width="1.2" stroke-opacity="0.6"/>
+              <path d="M24 15.5 L32 21 L40 15.5" stroke="#a83a1c" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+            </svg>
+            <h3>Private chats</h3>
+            <p>Two people who invited and answered each other, holding a key between them, with signed delivery receipts. No trio pretending to be private.</p>
+            <span class="tag">two people · one key</span>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 refuses -->
+  <section class="chapter" id="refuses">
+    <div class="wrap split">
+      <div class="rail">
+        <span class="num">03</span>
+        <span class="kicker">What it refuses to do</span>
+      </div>
+      <div class="reveal">
+        <p class="label">By construction, not by policy</p>
+        <h2>Nothing here phones home, because it cannot.</h2>
+        <p class="prose" style="margin-top:20px">Every line below is a property of the build you download, not a promise in a privacy page. The manifest never asks for the network, so a phone running Sidle has no route to send your messages anywhere.</p>
+        <dl class="claims">
+          <div class="claim">
+            <dt>No INTERNET permission</dt>
+            <dd>You can check it in the APK. Without that permission Android refuses the socket, so there is no telemetry to switch off and no server to be down.</dd>
+          </div>
+          <div class="claim">
+            <dt>Identity is a hash</dt>
+            <dd>Your phone is a 64-character hash with a name you chose hung on it — signed with your key, and shown only after the phone that received it checked the signature against the key it learned from you. The hash stays the thing every rule uses.</dd>
+          </div>
+          <div class="claim">
+            <dt>Blocking is silent</dt>
+            <dd>A blocked phone's envelope is refused before decryption and never acknowledged, so it cannot tell a block from an empty room or an empty pocket.</dd>
+          </div>
+          <div class="claim">
+            <dt>Photos are asked for</dt>
+            <dd>Nobody receives your portrait because a name mentioned it. Someone taps you, presses <em>Ask for photo</em>, and your phone asks you first. No sends nothing.</dd>
+          </div>
+          <div class="claim">
+            <dt>Backups go where you point</dt>
+            <dd>One JSON file through the system file picker, unencrypted by your choice, with the identity key never inside it. Restoring merges by id instead of replacing what is already there.</dd>
+          </div>
+          <div class="claim">
+            <dt>Nothing to count</dt>
+            <dd>No accounts database, no analytics, no crash reporter, no advertising id. There is nobody to sell you to, so nothing is collected to sell.</dd>
+          </div>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 limits -->
+  <section class="chapter" id="cannot">
+    <div class="wrap split">
+      <div class="rail">
+        <span class="num">04</span>
+        <span class="kicker">What it cannot do, said plainly</span>
+      </div>
+      <div class="reveal">
+        <p class="label">The honest list</p>
+        <h2>A messenger shaped exactly like its constraints.</h2>
+        <div class="limits">
+          <div class="limit">
+            <h3>Sideload only</h3>
+            <p>There is no store listing, no update channel, no push notification service. You download the file and install it, and you update it the same way.</p>
+          </div>
+          <div class="limit">
+            <h3>Android only</h3>
+            <p>Phones have to advertise and scan at the same time. iOS will not do that for an app like this, so there is no iPhone build to promise.</p>
+          </div>
+          <div class="limit">
+            <h3>Battery is the trade</h3>
+            <p>A foreground service keeps the mesh alive with the app closed. Set Sidle to unrestricted battery, and expect an overnight cost on a phone that is advertising all day.</p>
+          </div>
+          <div class="limit">
+            <h3>Force-stop ends it</h3>
+            <p>Stop the app from Settings, or swipe it away on a phone that kills recents, and the mesh is gone until you open it again. Nothing restarts it for you from a server.</p>
+          </div>
+          <div class="limit">
+            <h3>Silence is distance</h3>
+            <p>After 180 seconds of quiet a phone is out of range. Messages wait for people, not for infrastructure — if nobody reachable is heading where your message is going, it waits.</p>
+          </div>
+          <div class="limit">
+            <h3>Open is open</h3>
+            <p>The Nearby room is not encrypted, and it says so. Use a room or a private chat when the conversation is not meant for the whole carriage.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 screens -->
+  <section class="chapter" id="screens">
+    <div class="wrap split">
+      <div class="rail">
+        <span class="num">05</span>
+        <span class="kicker">The app, as it looks</span>
+      </div>
+      <div class="reveal">
+        <p class="label">No dashboards, no feeds</p>
+        <h2>Two screens, because two are enough.</h2>
+        <div class="screens">
+          <figure class="shot">
+            <div class="phone">
+              <div class="screen">
+                <div class="statusbar"><span>9:41</span><span>84%</span></div>
+                <div class="appbar">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="#1b1913" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+                  <div>
+                    <div class="title">Nearby</div>
+                    <div class="sub"><span class="dot"></span>open room · 5 phones reachable</div>
+                  </div>
+                  <div></div>
+                </div>
+                <div class="thread">
+                  <div class="marker">9:12 · <b>you entered the room</b></div>
+                  <div class="line"><span class="who">4b1e</span>Anybody know if the 14 is running?</div>
+                  <div class="line me">Runs every twenty minutes from the corner<span class="meta">delivered · 3 copies</span></div>
+                  <div class="line"><span class="who">9f2a</span>It just went past. Two carriages.</div>
+                  <div class="marker">9:36 · <b>a phone left the room</b></div>
+                  <div class="line me">Thanks — I'll run for it<span class="meta">delivered · 2 copies</span></div>
+                  <div class="line"><span class="who">41c7</span>Made it. Wave if you see me.</div>
+                </div>
+                <div class="composer"><span>Message the room…</span><span class="send"></span></div>
+              </div>
+            </div>
+            <figcaption>The open Nearby room. Presence markers are written by the phones that were there, not by a server watching a heartbeat.</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <div class="phone">
+              <div class="screen">
+                <div class="statusbar"><span>9:41</span><span>84%</span></div>
+                <div class="appbar">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="#1b1913" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+                  <div>
+                    <div class="title">Someone here</div>
+                    <div class="sub"><span class="dot"></span>reachable through 2 phones</div>
+                  </div>
+                  <div></div>
+                </div>
+                <div class="sheet">
+                  <div class="avatar" aria-hidden="true">M</div>
+                  <div class="pname">Mira</div>
+                  <div class="phash">9f2a·41c7·0be3·d18a·5c62</div>
+                  <div class="facts">
+                    <div class="fact"><span>Name</span><b>signed <span class="tick">✓</span></b></div>
+                    <div class="fact"><span>Photo</span><b>not here</b></div>
+                    <div class="fact"><span>Seen</span><b>just now</b></div>
+                  </div>
+                  <div class="rowbtns">
+                    <div class="pill solid">Ask for photo</div>
+                    <div class="pill">Chat</div>
+                    <div class="pill muted">Block</div>
+                  </div>
+                  <div class="sheetnote">Nothing else is known about this phone.</div>
+                </div>
+              </div>
+            </div>
+            <figcaption>Everything one phone can honestly say about another: the verified name or the hash, whether the name was signed, whether a portrait is here, and the consent question.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<section class="closing">
+  <div class="wrap">
+    <p class="label" style="color:rgba(239,236,227,0.5)">Android · 1.11.0 · 151 KB</p>
+    <h2>Put it on two phones in the same room and see.</h2>
+    <p>Install it, stand within Bluetooth reach of somebody, and watch the room fill up by itself. That is the whole demo, and it is the product.</p>
+    <div class="actions">
+      <a class="btn primary" href="https://github.com/ellie-emma-em/getsidle-com/releases/latest">Download the APK</a>
+      <a class="btn ghost" href="https://github.com/ellie-emma-em/getsidle-com">Read the source</a>
+    </div>
+  </div>
+</section>
+
+<footer class="site">
+  <div class="wrap">
+    <span>Sidle 1.11.0 · <a href="https://github.com/ellie-emma-em/getsidle-com">source &amp; protocol spec</a></span>
+    <span class="spacer"></span>
+    <span>This page loads two fonts and nothing else — no trackers, no analytics.</span>
+  </div>
+</footer>
+
+<script>
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+  }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
+  document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+
+  const relay = document.querySelector('.relay');
+  if (relay && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    relay.style.animation = 'flow 9s linear infinite';
+    const style = document.createElement('style');
+    style.textContent = '@keyframes flow { to { stroke-dashoffset: -280; } }';
+    document.head.appendChild(style);
+  }
+</script>
+</body>
+</html>
