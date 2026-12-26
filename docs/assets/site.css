@@ -345,6 +345,7 @@ nav.site a.cta:hover { background: var(--accent); }
 }
 
 @media (max-width: 720px) {
+  .herobreak { display: none; }
   .specs .wrap { grid-template-columns: repeat(2, 1fr); }
   .specs .wrap > div:nth-child(2) { border-right: 0; }
   .specs .wrap > div:nth-child(1), .specs .wrap > div:nth-child(2) { border-bottom: 1px solid var(--rule-soft); }
