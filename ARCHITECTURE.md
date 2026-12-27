@@ -121,7 +121,7 @@ sequenceDiagram
     participant A as Alice
     participant B as Bob
     A->>B: private message, sealed to Bob, signed by Alice
-    Note over B: verified from the carried key; first contact marked, nothing sent back
+    Note over B: verified from the carried key, first contact marked, nothing sent back
     Note over B: accepting means not dropping Alice from now on
     B->>A: reply, sealed to Alice
     Note over A: the reply is the only acknowledgement that exists
