@@ -50,21 +50,23 @@ flowchart TD
     Member -->|"no"| Carry["Carried on, within hop, age and queue limits"]
 ```
 
-**I1 · A private message carries its author's public key; a public message carries none.**
+**I1 · Every line carries its author's signature.**
 
-**I2 · A public message is read only from authors this phone can already verify.**
+**I2 · Relaying never rewrites a signature.**
 
-**I3 · Verification precedes storage, display, acknowledgement and relay**, in the order of the diagram.
+**I3 · A private message also carries its author's public key.**
 
-**I4 · A line that fails a check is dropped**, never shown and never carried.
+**I4 · A public message carries no key**, and is read only from authors whose key this phone already
+holds.
 
-**I5 · Dropping is silent:** no reply, no diagnostic, no retry; a rejection repeated for the same reason
-is logged once.
+**I5 · Verification precedes storage, display, acknowledgement and relay:** form and size, author's key,
+signature, addressee.
 
-**I6 · Every line carries its author's signature, and relaying never rewrites it.**
+**I6 · A line that fails a check is dropped silently:** never shown, never carried, no reply, no
+diagnostic, no retry.
 
-**I7 · Attribution is unforgeable and words are not.** A retyped and re-signed message is the copyist's; an
-unsigned copy is dropped; a sealed message cannot be republished by a carrying phone.
+**I7 · Identity is unforgeable, retyped words are not.** A re-signed copy is the copyist's message and
+nothing prevents it.
 
 ## 3. Identity
 
@@ -180,6 +182,8 @@ whose keys still exist on it.
 **I41 · Sealing fails closed:** no clear-text fallback, and an unsealed message is never presented as
 private.
 
+**I42 · A carrying phone cannot open or republish a body it relays:** it never held the key that opens it.
+
 ```mermaid
 flowchart LR
     Identity["Identity key pair<br/>signs everything, opens nothing"]
@@ -196,24 +200,24 @@ flowchart LR
 
 ## 7. Transit
 
-**I42 · A phone carries lines it did not write**, within a fixed budget of hops, age and queue; past it
+**I43 · A phone carries lines it did not write**, within a fixed budget of hops, age and queue; past it
 the line is dropped.
 
-**I43 · Delivery is never promised, never confirmed, never retried on the sender's behalf.**
+**I44 · Delivery is never promised, never confirmed, never retried on the sender's behalf.**
 
-**I44 · There is no server, no account and no directory.** A phone holds everything it knows.
+**I45 · There is no server, no account and no directory.** A phone holds everything it knows.
 
-**I45 · Every collection is bounded and evicts by policy, never by growth.** Each size is fixed by the
+**I46 · Every collection is bounded and evicts by policy, never by growth.** Each size is fixed by the
 sub-document that owns it.
 
 ## 8. Testability
 
-**I46 · Nothing durable is written outside the vault:** keys live in the Android keystore behind one
+**I47 · Nothing durable is written outside the vault:** keys live in the Android keystore behind one
 vault interface.
 
-**I47 · One stateful seam per capability:** storage, radio, clock, randomness and the vault.
+**I48 · One stateful seam per capability:** storage, radio, clock, randomness and the vault.
 
-**I48 · A rule is tested by substituting state and nothing else**, and every rule is checkable without
+**I49 · A rule is tested by substituting state and nothing else**, and every rule is checkable without
 hardware.
 
-**I49 · The build fails if a suite reports nothing.**
+**I50 · The build fails if a suite reports nothing.**
