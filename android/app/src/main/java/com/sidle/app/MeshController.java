@@ -13,6 +13,7 @@ import com.sidle.protocol.core.BucketedRssi;
 import com.sidle.protocol.core.BulkInvite;
 import com.sidle.protocol.core.Cell;
 import com.sidle.protocol.core.Envelope;
+import com.sidle.protocol.core.FloodPolicy;
 import com.sidle.protocol.core.GroupChat;
 import com.sidle.protocol.core.GroupId;
 import com.sidle.protocol.core.Identity;
@@ -413,9 +414,13 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
      * replaces it only because the signature and the instant say it is newer.
      */
     private void signProfile(String name, String photoDigest, long now) {
+        // A profile is believed only when it is newer than the one already held, so two profiles
+        // signed in the same millisecond -- choosing a name and adding a photo straight afterwards --
+        // would leave every peer holding the first one. The stamp therefore only ever moves forwards.
+        long stamp = Math.max(now, store.myProfileAtMillis() + 1L);
         Profile signed;
         try {
-            signed = Profile.sign(vault.identityHash(), name, now, photoDigest, new Profile.Signer() {
+            signed = Profile.sign(vault.identityHash(), name, stamp, photoDigest, new Profile.Signer() {
                 @Override
                 public byte[] sign(byte[] payload) {
                     return vault.sign(payload);
@@ -426,10 +431,10 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             // nobody should show: the person is told rather than given a name that will not travel.
             throw new IllegalStateException("This phone could not sign your name", cannotSign);
         }
-        store.putMyProfile(signed.encode(), now);
+        store.putMyProfile(signed.encode(), stamp);
         // Every peer is told again, because the frame they hold no longer says what this phone says.
         profileSentTo.clear();
-        publishProfile(now);
+        publishProfile(stamp);
     }
 
     /** What to call a phone: its verified name, or the start of its hash when it has none. */
@@ -1120,6 +1125,9 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         long now = now();
         store.putRoom(record.withChat(record.chat().withLeave(vault.identity()),
                 record.namedAtMillis()));
+        if (record.chat().kind() == GroupChat.Kind.PRIVATE) {
+            store.purgePrivateQueue(roomId);
+        }
         RoomFrame frame = RoomFrame.leave(record.groupId(), now);
         for (String member : record.joinedIds()) {
             if (!member.equals(vault.identityHash())) {
@@ -1146,6 +1154,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         long now = now();
         GroupChat next = record.chat().withLeave(Identity.fromIdentityHash(peerId));
         store.putRoom(record.withChat(next, record.namedAtMillis()));
+        store.purgePrivateQueue(roomId);
         RoomFrame frame = RoomFrame.revoke(record.groupId(), Identity.fromIdentityHash(peerId),
                 now);
         for (String member : record.joinedIds()) {
@@ -1165,8 +1174,12 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             throw new IllegalStateException("Sending is disabled while driving");
         }
         long now = now();
-        MessageRecord record = store.sendRoomLine(roomId, text, now);
-        addEvent("Said it in " + room.title());
+        MessageRecord record = room.chat().kind() == GroupChat.Kind.PRIVATE
+                ? store.sendPrivateMessage(roomId, text, now)
+                : store.sendRoomLine(roomId, text, now);
+        addEvent(room.chat().kind() == GroupChat.Kind.PRIVATE
+                ? "Sealed a private message for " + room.title()
+                : "Said it in " + room.title());
         if (online) {
             ble.requestSync();
         }
@@ -1300,7 +1313,8 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         RoomRecord room = store.room(roomId);
         ArrayList<PeerProfile> candidates = new ArrayList<PeerProfile>();
         for (PeerProfile profile : store.profiles()) {
-            if (profile == null || !profile.hasPublicKey()) {
+            if (profile == null || !profile.hasPublicKey() || !profile.hasHybridKey()
+                    || !HybridCapability.verifies(profile)) {
                 continue;
             }
             if (profile.identityHash().equals(vault.identityHash())
@@ -1356,7 +1370,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         notifyState();
     }
 
-    /** Records that something arrived from a peer, which is the only evidence of presence. */
+    /** Records a direct profile or an origin-timestamped relayed discovery observation. */
     private void sawPeer(String identityHash, long now) {
         if (identityHash == null || !validId(identityHash)
                 || identityHash.equals(vault.identityHash())) {
@@ -1478,6 +1492,8 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             try {
                 if (frame.startsWith("P|")) {
                     handleProfile(frame, rssi, now);
+                } else if (frame.startsWith("Q|")) {
+                    handleHybridCapability(frame);
                 } else if (frame.startsWith("R|")) {
                     handleRelay(frame, now);
                 } else if (frame.startsWith("E|")) {
@@ -1559,6 +1575,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         String interestText = encodeInterests(store.interests());
         frames.add("P|" + vault.identityHash() + "|"
                 + base64(vault.publicKeyBytes()) + "|" + now + "|" + interestText);
+        frames.add(HybridCapability.frame(vault));
 
         List<Cell> relays = ble.takeRelays(48);
         for (Cell cell : relays) {
@@ -1654,8 +1671,8 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             throw new IllegalArgumentException("Profile identity mismatch");
         }
         long claimedObserved = parseLong(fields[3]);
-        if (claimedObserved < 0L) {
-            throw new IllegalArgumentException("Profile timestamp");
+        if (!FloodPolicy.withinLifetime(claimedObserved, now)) {
+            throw new IllegalArgumentException("Profile timestamp is stale or too far in the future");
         }
         Set<String> keys = decodeInterests(fields[4]);
         int bucket = BucketedRssi.bucketForRssi(rssi);
@@ -1673,6 +1690,17 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         transport.onReceive(cell, InterestSet.fromKeys(keys, now));
         transport.flushOutgoingFrames();
         addEvent("Nearby peer " + shortId(id) + interestSuffix(keys));
+    }
+
+    private void handleHybridCapability(String frame) {
+        String[] fields = frame.split("\\|", -1);
+        if (fields.length == 5 && vault.identityHash().equals(fields[1])) {
+            return;
+        }
+        String identity = fields.length > 1 ? fields[1] : "";
+        PeerProfile updated = HybridCapability.verifiedProfile(store.profile(identity), frame);
+        store.upsertProfile(updated);
+        addEvent("Authenticated hybrid encryption key for " + shortId(identity));
     }
 
     /**
@@ -1702,7 +1730,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         long observed = parseLong(fields[2]);
         int bucket = parseInt(fields[3]);
         long nonce = parseLong(fields[5]);
-        if (observed < 0L || nonce <= 0L || bucket < 0 || bucket > 3) {
+        if (!FloodPolicy.withinLifetime(observed, now) || nonce <= 0L || bucket < 0 || bucket > 3) {
             throw new IllegalArgumentException("Relay field range");
         }
         Cell cell = new Cell(Identity.fromIdentityHash(id), observed,
@@ -1711,10 +1739,18 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         transport.onReceive(cell);
         transport.flushOutgoingFrames();
         PeerProfile existing = store.profile(id);
+        // A relay cell is reachability evidence, not a direct key exchange. Preserve a keyed/direct
+        // profile when its older discovery cell arrives later, and use the origin observation time
+        // so replaying the same relay cannot keep a departed origin artificially present.
+        long contact = Math.min(observed, now);
         if (existing == null) {
             store.upsertProfile(new PeerProfile(id, null,
-                    Collections.<String>emptySet(), observed, now, bucket, false));
+                    Collections.<String>emptySet(), observed, contact, bucket, false));
+        } else {
+            store.upsertProfile(existing.withSeen(Math.max(contact, existing.lastSeenMillis()),
+                    existing.direct() ? existing.distanceBucket() : bucket, existing.direct()));
         }
+        sawPeer(id, contact);
         addEvent("Relayed peer " + shortId(id));
     }
 
@@ -1744,8 +1780,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             addEvent("Receipt rejected: bad signature from " + shortId(acker));
             return;
         }
-        sawPeer(acker, now);
-        if (store.applyReceipt(wireId, acker)) {
+        if (store.applyReceipt(wireId, acker, watch, now)) {
             addEvent("Receipt from " + displayName(acker));
         }
     }
@@ -1754,20 +1789,20 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
 
     @Override
     public synchronized boolean hasPendingData() {
-        // Only envelopes this node created or relays it holds are worth an urgent dial, and the
-        // same goes for a room line still owed the air; a receipt or a profile frame can wait for
-        // the next ordinary cycle.
-        return store.pendingEnvelopeCount() > 0 || store.broadcastCount() > 0;
+        // Only a message that can still be delivered is worth an urgent dial. An entry that has
+        // run out of forwards or out of lifetime is already spoken for, and dialling for it would
+        // spend battery looking for a peer this phone has nothing to give. Receipts and profile
+        // frames can wait for the next ordinary cycle.
+        return store.hasPendingWork(now());
     }
 
     /**
      * Acts on a room line heard from anybody at all, whether this phone is in that room or not.
      *
      * <p>Carrying and reading are separate questions, and this is where they are kept apart. A phone
-     * that is not in the room has already decided to pass the line on (the store holds what it owes
-     * the air); here it says so and stores nothing. A phone that is in the room reads the words only
-     * after the author's own key has checked the author's own signature, which is why a line from
-     * someone this phone has never met is carried and never shown.
+     * that is not in the room can carry a line only after verifying its known author. A member reads
+     * the words after the same signature check. An unknown author is neither shown nor relayed until
+     * a direct profile supplies the key needed to authenticate it.
      */
     private void handleRoomLine(String frame, long now) {
         if (frame.length() < 3) {
@@ -1783,7 +1818,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         LocalStore.Received received = store.receiveRoomLine(line, now);
         String author = line.author();
         if (received.kind == LocalStore.Received.MESSAGE) {
-            sawPeer(author, now);
             publishProfileTo(author, now);
             addEvent("Received a room message from " + shortId(author));
             notifyIncoming(received.message);
@@ -1795,13 +1829,11 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             return;
         }
         if (received.kind == LocalStore.Received.STRANGER) {
-            // No key for the author, so nothing to check the words against: carried if it still
-            // has forwards left, never shown. Our own profile goes back, which is what lets the
-            // next line from them be read.
-            sawPeer(author, now);
+            // Without the author's key the line is neither carried nor shown. Our own profile goes
+            // back only when possible, so a later direct profile exchange can authenticate the author.
             publishProfileTo(author, now);
-            addEvent((received.carried ? "Carried" : "Heard, but did not carry")
-                    + " a signed line from " + shortId(author) + ", whose key is not here yet");
+            addEvent("Heard a signed line from " + shortId(author)
+                    + ", whose key is not here yet, so neither read nor carried");
             return;
         }
         if (received.kind == LocalStore.Received.FORGED) {
@@ -1830,8 +1862,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         LocalStore.Received received = store.receiveEnvelope(envelope, now, ttlRemaining);
         String sender = envelope.senderIdHex();
         if (envelope.recipientIdHex().equals(vault.identityHash()) || received.isNew()) {
-            // An envelope we could read, or one addressed to us, means its sender was here.
-            sawPeer(sender, now);
             publishProfileTo(sender, now);
         }
         if (received.frame != null) {
@@ -2020,11 +2050,10 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                         store.putRoom(new RoomRecord(chat, now, frame.stampMillis(), senderId));
                         addEvent("Invited to " + chat.name());
                     } else if (record.isDeparted(self)) {
-                        // Somebody is offering this room again after we left or were removed.
-                        store.putRoom(record.withChat(record.chat().withInvite(
-                                Identity.fromIdentityHash(self)), record.namedAtMillis())
-                                .withInviter(senderId));
-                        addEvent("Invited back to " + record.title());
+                        // A private-chat id never changes incarnation. A genuine re-invitation uses
+                        // a fresh random room id, so delayed controls cannot become valid again.
+                        addEvent("Ignored a re-invitation to an ended private chat");
+                        return;
                     } else {
                         addEvent("Ignored a repeat invitation to " + record.title());
                         return;
@@ -2065,9 +2094,11 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     }
                     // In a room nobody needs to have been asked, so a join is a fact, not a request.
                     // In a private chat the invitation still has to exist, and it is what is checked.
-                    GroupChat next = channel || record.isInvited(member.identityHash())
-                            ? record.chat().withJoin(member)
-                            : record.chat().withInvite(member).withJoin(member);
+                    if (!channel && !record.isInvited(member.identityHash())) {
+                        addEvent("Ignored a private join without an outstanding invitation");
+                        return;
+                    }
+                    GroupChat next = record.chat().withJoin(member);
                     store.putRoom(record.withChat(next, record.namedAtMillis()));
                     addEvent(shortId(member.identityHash()) + " joined "
                             + next.name());
@@ -2108,6 +2139,9 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     store.clearInvite(record.id(), senderId);
                     store.putRoom(record.withChat(record.chat().withLeave(sender),
                             record.namedAtMillis()));
+                    if (record.chat().kind() == GroupChat.Kind.PRIVATE) {
+                        store.purgePrivateQueue(record.id());
+                    }
                     addEvent(shortId(senderId) + " left " + record.title());
                     notifyState();
                     return;
@@ -2120,6 +2154,9 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     Identity subject = frame.subject();
                     store.putRoom(record.withChat(record.chat().withLeave(subject),
                             record.namedAtMillis()));
+                    if (record.chat().kind() == GroupChat.Kind.PRIVATE) {
+                        store.purgePrivateQueue(record.id());
+                    }
                     if (subject.identityHash().equals(self)) {
                         addEvent("You were removed from " + record.title());
                     } else {

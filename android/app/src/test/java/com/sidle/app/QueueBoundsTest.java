@@ -6,9 +6,13 @@ import static org.junit.Assert.assertTrue;
 
 import com.sidle.protocol.core.Envelope;
 import com.sidle.protocol.core.FloodPolicy;
+import com.sidle.protocol.core.GroupChat;
+import com.sidle.protocol.core.GroupId;
+import com.sidle.protocol.core.MessageRecord;
 import com.sidle.protocol.core.OpenRoom;
 import com.sidle.protocol.core.PeerProfile;
 import com.sidle.protocol.core.RoomLine;
+import com.sidle.protocol.core.RoomRecord;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -209,12 +213,69 @@ public final class QueueBoundsTest {
         IdentityVault sender = phone();
         LocalStore store = store("ack-expiry", vault);
         long now = System.currentTimeMillis();
-        Envelope envelope = CryptoBox.seal("hello", vault.publicKeyBytes(), sender, now);
+        Envelope envelope = CryptoBox.seal("hello", vault.publicKeyBytes(), vault.kemPublicKeyBytes(), sender, now);
         store.receiveEnvelope(envelope, now, FloodPolicy.MAX_HOPS);
         assertEquals(1, store.takeAcknowledgements(now, 10).size());
 
         assertTrue(store.takeAcknowledgements(now + 120_001L, 10).isEmpty());
         assertTrue(store("ack-expiry", vault).takeAcknowledgements(now, 10).isEmpty());
+    }
+
+    @Test
+    public void anEmptyOrExpiredQueueDoesNotJustifyADial() throws Exception {
+        long now = System.currentTimeMillis();
+        LocalStore store = store("pending-work", phone());
+        assertFalse(store.hasPendingWork(now));
+
+        assertTrue(store.receiveEnvelope(relayEnvelope(now), now, FloodPolicy.MAX_HOPS).carried);
+        assertTrue(store.hasPendingWork(now));
+        assertFalse("an entry past its lifetime is not work worth dialling for",
+                store.hasPendingWork(now + FloodPolicy.MAX_AGE_MILLIS + 1L));
+
+        LocalStore terminal = store("pending-work-terminal", phone());
+        terminal.receiveEnvelope(relayEnvelope(now), now, 1);
+        assertEquals(0, terminal.pendingEnvelopeCount());
+        assertFalse(terminal.hasPendingWork(now));
+    }
+
+    @Test
+    public void plaintextPrivateChatLeftByAnOlderBuildIsNeverOfferedAgain() throws Exception {
+        long now = System.currentTimeMillis();
+        IdentityVault vault = phone();
+        GroupChat chat = GroupChat.createPrivate(GroupId.fromSeed("legacy-private"), "Bob",
+                vault.identity());
+        LocalStore store = store("legacy-private-plaintext", vault);
+
+        // Before private chats were sealed, their words were ordinary room lines. This is that
+        // line: written into the room id, and only afterwards known to be a private chat.
+        store.sendRoomLine(chat.id().value(), "said before the upgrade", now);
+        assertEquals(1, store.broadcastCount());
+        store.putRoom(new RoomRecord(chat, now, now, ""));
+
+        LocalStore reopened = store("legacy-private-plaintext", vault);
+        assertEquals("the plaintext line is not offered again", 0, reopened.broadcastCount());
+        assertFalse(reopened.hasPendingWork(now));
+        assertEquals("what was said stays in the transcript", 1,
+                reopened.messagesIn(chat.id().value()).size());
+        assertEquals(MessageRecord.STATE_QUEUED,
+                reopened.messagesIn(chat.id().value()).get(0).state());
+    }
+
+    @Test
+    public void aClassicalEnvelopeThisPhoneWroteIsNotRelayedAfterUpgrade() throws Exception {
+        long now = System.currentTimeMillis();
+        IdentityVault vault = phone();
+        IdentityVault friend = phone();
+        LocalStore store = store("legacy-classical-envelope", vault);
+        Envelope legacy = CryptoBox.sealV1("old words", friend.publicKeyBytes(), vault, now);
+        assertEquals(Envelope.VERSION, legacy.version());
+        assertTrue(store.receiveEnvelope(legacy, now, FloodPolicy.MAX_HOPS).carried);
+        assertEquals(1, store.pendingEnvelopeCount());
+
+        LocalStore reopened = store("legacy-classical-envelope", vault);
+        assertEquals("a classical copy is dropped rather than repeated", 0,
+                reopened.pendingEnvelopeCount());
+        assertFalse(reopened.hasPendingWork(now));
     }
 
     private static LocalStore store(String namespace, IdentityVault vault) {
@@ -225,12 +286,15 @@ public final class QueueBoundsTest {
         long now = System.currentTimeMillis();
         store.upsertProfile(new PeerProfile(peer.identityHash(), peer.publicKeyBytes(),
                 Collections.<String>emptySet(), now, now, 0, true));
+        store.upsertProfile(HybridCapability.verifiedProfile(store.profile(peer.identityHash()),
+                HybridCapability.frame(peer)));
     }
 
     private static Envelope relayEnvelope(long now) {
         IdentityVault sender = phone();
         IdentityVault recipient = phone();
-        return CryptoBox.seal("opaque to every carrier", recipient.publicKeyBytes(), sender, now);
+        return CryptoBox.seal("opaque to every carrier", recipient.publicKeyBytes(),
+                recipient.kemPublicKeyBytes(), sender, now);
     }
 
     private static Set<String> envelopeIds(LocalStore store, long now) {

@@ -196,7 +196,7 @@ public final class GroupModelTests {
                         Harness.assertEquals("Room", afterLeave.name());
                     }
                 });
-        Harness.test("a departed member needs a fresh invite to rejoin, and can then rejoin",
+        Harness.test("a departed private member needs a genuinely new chat incarnation",
                 new Harness.CheckedRunnable() {
                     public void run() {
                         Identity founder = who("founder");
@@ -208,9 +208,15 @@ public final class GroupModelTests {
                                 chat.withJoin(guest);
                             }
                         });
-                        GroupChat reinvited = chat.withInvite(guest);
-                        Harness.assertTrue(reinvited.isInvited(guest));
-                        Harness.assertTrue(reinvited.withJoin(guest).isMember(guest));
+                        expectIllegalState(new Runnable() {
+                            public void run() {
+                                chat.withInvite(guest);
+                            }
+                        });
+                        GroupChat reinvited = GroupChat.createPrivate(GroupId.of(room().value().substring(1) + "0"), "Room", founder)
+                                .withInvite(guest).withJoin(guest);
+                        Harness.assertFalse(chat.id().equals(reinvited.id()));
+                        Harness.assertTrue(reinvited.isMember(guest));
                     }
                 });
         Harness.test("being out of range changes no membership: the room keeps the member",
@@ -338,6 +344,38 @@ public final class GroupModelTests {
                         watch.presenceOf(peer, T0 + 10_000L).sinceMillis());
             }
         });
+        Harness.test("recent contact protects an active identity from bounded-watch eviction",
+                new Harness.CheckedRunnable() {
+                    public void run() {
+                        RangeWatch watch = RangeWatch.empty();
+                        for (int i = 0; i < RangeWatch.MAX_OBSERVATIONS; i++) {
+                            watch = watch.withContact(who("range-bound-" + i), T0 + i);
+                        }
+                        Identity active = who("range-bound-0");
+                        Identity leastRecent = who("range-bound-1");
+                        watch = watch.withContact(active, T0 + 600_000L);
+                        Identity extra = who("range-bound-extra");
+                        watch = watch.withContact(extra, T0 + 600_001L);
+                        Harness.assertEquals(RangeWatch.MAX_OBSERVATIONS, watch.size());
+                        Harness.assertTrue(watch.members().contains(active));
+                        Harness.assertFalse(watch.members().contains(leastRecent));
+                        Harness.assertEquals(active,
+                                watch.members().get(RangeWatch.MAX_OBSERVATIONS - 2));
+                        Harness.assertEquals(extra,
+                                watch.members().get(RangeWatch.MAX_OBSERVATIONS - 1));
+                    }
+                });
+        Harness.test("presence rejects a negative local clock rather than overflowing silence",
+                new Harness.CheckedRunnable() {
+                    public void run() {
+                        final RangeWatch watch = RangeWatch.empty().withContact(who("peer"), 1L);
+                        expectIllegalArgument(new Runnable() {
+                            public void run() {
+                                watch.presenceOf(who("peer"), Long.MIN_VALUE);
+                            }
+                        });
+                    }
+                });
     }
 
     private static void inviteLedgerTests() {

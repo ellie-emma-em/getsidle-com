@@ -194,8 +194,9 @@ public final class GroupChat {
 
     /**
      * Adds an invitation for {@code invitee}. A duplicate is a no-op: someone already invited,
-     * already joined, or who left earlier and has not answered a fresh invite yet cannot be invited
-     * twice, so repeated invite frames dedupe instead of stacking. The open room takes no invites.
+     * already joined, cannot be invited twice, so repeated invite frames dedupe instead of stacking.
+     * A private-chat id is one membership incarnation: once either person leaves, a genuinely new
+     * chat id is required. The open room takes no invites.
      *
      * <p>In a {@link Kind#ROOM} this is a welcome rather than a permission: it tells somebody the
      * room exists and that they are wanted in it, and it is what puts a notification on their phone.
@@ -213,6 +214,10 @@ public final class GroupChat {
         if (previous == Membership.INVITED || previous == Membership.JOINED) {
             return this;
         }
+        if (kind == Kind.PRIVATE && previous == Membership.LEFT) {
+            throw new IllegalStateException(
+                    "A private-chat id is one membership incarnation; start a new chat to re-invite");
+        }
         Map<Identity, Membership> updated = new LinkedHashMap<Identity, Membership>(members);
         updated.put(invitee, Membership.INVITED);
         return new GroupChat(id, kind, name, Collections.unmodifiableMap(updated));
@@ -221,7 +226,9 @@ public final class GroupChat {
     /**
      * The invitee agreed, or contact was made with a peer in the open room, or somebody joined a room
      * they saw in the list. A private chat accepts a join only while an invite is outstanding, so a
-     * member who revoked cannot re-enter by their own say-so — someone has to invite them again. A
+     * member who revoked cannot re-enter by their own say-so — and a departed member cannot be
+     * re-invited under the same id, because delayed ciphertext from the earlier membership must not
+     * become valid again. A
      * {@link Kind#ROOM} accepts anyone at any time: joining is subscribing, and it needs no consent
      * from the people already there.
      */

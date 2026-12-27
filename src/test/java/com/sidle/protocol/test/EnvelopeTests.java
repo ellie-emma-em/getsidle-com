@@ -75,6 +75,23 @@ public final class EnvelopeTests {
                 assertFalse(wire.contains("+"), "url-safe alphabet only");
                 assertFalse(wire.contains("/"), "url-safe alphabet only");
                 assertEquals(original, Envelope.fromWire(wire));
+                String padded = wire;
+                for (int size = 1; padded.length() % 4 == 0; size++) {
+                    padded = new Envelope(original.createdAtMillis(), original.expiresAtMillis(),
+                            original.messageId(), original.senderId(), original.recipientId(),
+                            original.senderPublicKey(), original.ephemeralPublicKey(), original.iv(),
+                            Arrays.copyOf(original.ciphertext(), original.ciphertext().length + size),
+                            original.signature()).toWire();
+                }
+                while (padded.length() % 4 != 0) {
+                    padded += "=";
+                }
+                final String noncanonical = padded;
+                assertThrows(IllegalArgumentException.class, new Harness.CheckedRunnable() {
+                    public void run() {
+                        Envelope.fromWire(noncanonical);
+                    }
+                });
             }
         });
     }

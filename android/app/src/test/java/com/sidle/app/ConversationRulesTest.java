@@ -23,9 +23,8 @@ import java.util.Collections;
 /**
  * Two rules the architecture states and the store has to keep, tested against a real store.
  *
- * <p>One: carrying is not reading. A room line from an author this phone has never met is still
- * owed to the air — otherwise a line could never cross a gap between two phones with nobody in
- * common — while being shown waits for the author's key.
+ * <p>One: an unsigned author is neither displayed nor forwarded. A later authenticated P frame
+ * supplies the key needed before that author's signed room traffic can enter the replay cache.
  *
  * <p>Two: blocking a person ends the direct-message conversation. Their frames were already
  * refused; now the private chat, its transcript and anything of theirs still queued go too.
@@ -49,6 +48,8 @@ public final class ConversationRulesTest {
         store = new LocalStore(RuntimeEnvironment.getApplication(), vault, name);
         store.upsertProfile(new PeerProfile(peerVault.identityHash(), peerVault.publicKeyBytes(),
                 Collections.<String>emptySet(), T0, T0, 0, true));
+        store.upsertProfile(HybridCapability.verifiedProfile(store.profile(peerVault.identityHash()),
+                HybridCapability.frame(peerVault)));
     }
 
     private static java.security.KeyPair keys() {
@@ -69,7 +70,7 @@ public final class ConversationRulesTest {
     }
 
     @Test
-    public void aLineFromSomebodyUnknownIsCarriedButNotRead() {
+    public void aLineFromSomebodyUnknownIsNeitherCarriedNorRead() {
         phones("stranger-a");
         assertNull("no key is held for this author", store.profile(STRANGER));
 
@@ -78,19 +79,19 @@ public final class ConversationRulesTest {
         assertEquals("unreadable here, because the signature cannot be checked",
                 LocalStore.Received.STRANGER, received.kind);
         assertNull("and nothing is shown", received.message);
-        assertEquals("but the line is owed to the air", 1, store.broadcastCount());
-        assertTrue(received.carried);
+        assertEquals("unauthenticated traffic is not relayed", 0, store.broadcastCount());
+        assertFalse(received.carried);
         assertTrue("this phone is not in that room, so no transcript appears",
                 store.messagesIn(GroupId.fromSeed("gate").value()).isEmpty());
     }
 
     @Test
-    public void aLineFromSomebodyUnknownIsNotCarriedTwice() {
+    public void anUnknownLineDoesNotPoisonTheReplayCache() {
         phones("stranger-b");
         store.receiveRoomLine(strangerLine(), T0 + 1000L);
         LocalStore.Received again = store.receiveRoomLine(strangerLine(), T0 + 2000L);
-        assertEquals(LocalStore.Received.DUPLICATE, again.kind);
-        assertEquals("one copy, one forward", 1, store.broadcastCount());
+        assertEquals(LocalStore.Received.STRANGER, again.kind);
+        assertEquals("still no unauthenticated queue entry", 0, store.broadcastCount());
     }
 
     @Test

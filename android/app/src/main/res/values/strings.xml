@@ -86,9 +86,11 @@
     <string name="guard_not_member">You are not in this room any more. Its history stays on this phone.</string>
     <string name="guard_offline">Nearby mode is off. Turn it on to be heard.</string>
     <string name="guard_offline_queued">Nearby mode is off. Messages can be queued and sent when it is on.</string>
-    <string name="guard_move_close">Move close to this peer for a direct sync before sending. Only a directly observed public key can be encrypted to.</string>
+    <string name="guard_move_close">Wait for a direct sync with this peer before sending. Sidle needs both the signed identity and its authenticated hybrid encryption capability.</string>
+    <string name="guard_waiting_hybrid">Waiting for this peer\'s authenticated hybrid encryption key. Keep Sidle open for another sync; messages are never sent with a weaker fallback.</string>
+    <string name="guard_private_waiting">Waiting for the other person to accept this private chat. Both people must join before a message can be sealed.</string>
     <string name="dm_subtitle_ready">end-to-end encrypted · store-and-forward</string>
-    <string name="dm_subtitle_nokey">relayed peer · no public key yet</string>
+    <string name="dm_subtitle_nokey">encryption keys not ready · direct sync needed</string>
     <string name="open_room_input_hint">Message everyone nearby</string>
     <string name="room_input_hint">Message the room</string>
     <string name="dm_input_hint">Encrypted message</string>

@@ -34,6 +34,11 @@ public final class Freshness {
         return ageMillis;
     }
 
+    /** Local clock reading used for this snapshot, for bounded relay-history expiry. */
+    public long evaluatedAtMillis() {
+        return evaluatedAtMillis;
+    }
+
     public boolean isStale() {
         return threshold.isStale(ageMillis);
     }

@@ -100,7 +100,7 @@ public final class NearbyView {
             return hasPhoto;
         }
 
-        /** True when the range watch has heard this phone itself, rather than a relay carrying its cell. */
+        /** True when the range watch holds a current direct or relayed discovery observation. */
         public boolean inWatch() {
             return inWatch;
         }

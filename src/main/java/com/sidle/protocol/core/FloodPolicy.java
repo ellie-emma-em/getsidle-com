@@ -24,6 +24,9 @@ public final class FloodPolicy {
     /** How long a message is worth carrying. Rooms are open, so this is a bound, not a promise. */
     public static final long MAX_AGE_MILLIS = 3L * 24L * 60L * 60L * 1000L;
 
+    /** Small clock differences are tolerated; arbitrarily future-dated traffic is not. */
+    public static final long MAX_FUTURE_SKEW_MILLIS = 5L * 60L * 1000L;
+
     /** The widest delay a carrier waits before offering a line it is only passing on. */
     public static final long MAX_JITTER_MILLIS = 250L;
 
@@ -37,11 +40,22 @@ public final class FloodPolicy {
 
     /** True while the message is still worth carrying. Age is measured against the author's clock. */
     public static boolean withinLifetime(long createdMillis, long nowMillis) {
-        if (createdMillis <= 0L) {
+        if (createdMillis <= 0L || nowMillis < 0L) {
             return false;
         }
-        long age = nowMillis - createdMillis;
-        return age <= MAX_AGE_MILLIS;
+        // Compare before subtracting so extreme, non-negative clocks cannot overflow.
+        if (nowMillis >= createdMillis) {
+            return nowMillis - createdMillis <= MAX_AGE_MILLIS;
+        }
+        return createdMillis - nowMillis <= MAX_FUTURE_SKEW_MILLIS;
+    }
+
+    /** The same age/future rule plus the sender's explicit expiry for an envelope. */
+    public static boolean withinLifetime(long createdMillis, long expiresMillis, long nowMillis) {
+        return withinLifetime(createdMillis, nowMillis)
+                && expiresMillis >= createdMillis
+                && expiresMillis - createdMillis <= MAX_AGE_MILLIS
+                && nowMillis <= expiresMillis;
     }
 
     /** True when this phone should offer the message onwards. */

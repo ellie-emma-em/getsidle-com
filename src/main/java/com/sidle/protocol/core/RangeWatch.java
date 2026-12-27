@@ -15,13 +15,14 @@ import java.util.Map;
  * resumes the member is simply reachable again — no rejoin handshake is required, because the
  * group never forgot them.
  *
- * <p>The rule: a member this phone has not heard from for {@link #OUT_OF_RANGE_AFTER_MS} is out of
- * range until something arrives from them. 180 s is three ordinary ping intervals, so a single
- * dropped ping cannot flip a member out of range, and a real departure is noticed within a quarter
- * of a minute of the ping where it matters.
+ * <p>The rule: a member without a sufficiently recent direct or origin-timestamped relayed
+ * discovery observation is out of range until fresh discovery arrives. 180 s is three ordinary
+ * ping intervals, so a single dropped ping cannot flip a member out of range, and a real departure
+ * is noticed within a quarter of a minute of the ping where it matters. Relayed reachability is not
+ * proof of direct proximity, an authenticated public key, or hybrid-send readiness.
  *
  * <p>Immutable: every call returns a new instance. The Android layer keeps the current value and
- * swaps it on each ping or receipt.
+ * swaps it on each accepted discovery observation.
  */
 public final class RangeWatch {
     /** Silence after which a member is considered out of range. */
@@ -29,6 +30,9 @@ public final class RangeWatch {
 
     /** Ping interval the rule is sized against. Also the cadence the service schedules. */
     public static final long PING_INTERVAL_MS = 45_000L;
+
+    /** Discovery observations are bounded even on a busy mesh. */
+    public static final int MAX_OBSERVATIONS = 512;
 
     private final Map<Identity, Long> lastContactMillis;
 
@@ -41,8 +45,13 @@ public final class RangeWatch {
     }
 
     /**
-     * Records that something was heard from {@code member} at {@code nowMillis}: a ping, a frame, a
-     * message, a receipt. Any traffic counts as presence; the rule never needs a dedicated packet.
+     * Records an accepted direct discovery or a relayed discovery at its origin observation time.
+     * Arbitrary messages and receipts do not establish presence.
+     *
+     * <p>Contact only ever moves forward. An observation older than the one already held is
+     * ignored, so a delayed frame, a replay or a relayed sighting that took a long route cannot
+     * make somebody who has gone quiet look present again. That is also why replayed relay
+     * observations cannot keep an origin alive indefinitely.
      */
     public RangeWatch withContact(Identity member, long nowMillis) {
         if (member == null) {
@@ -56,7 +65,14 @@ public final class RangeWatch {
             return this;
         }
         Map<Identity, Long> updated = new LinkedHashMap<Identity, Long>(lastContactMillis);
+        // LinkedHashMap.put does not move an existing key. Remove first so eviction follows the
+        // most recent contact rather than the first time an identity happened to be observed.
+        updated.remove(member);
         updated.put(member, Long.valueOf(nowMillis));
+        while (updated.size() > MAX_OBSERVATIONS) {
+            Identity oldest = updated.keySet().iterator().next();
+            updated.remove(oldest);
+        }
         return new RangeWatch(Collections.unmodifiableMap(updated));
     }
 
@@ -79,6 +95,9 @@ public final class RangeWatch {
 
     /** Full snapshot for one member, including the instant the current state began. */
     public Presence presenceOf(Identity member, long nowMillis) {
+        if (nowMillis < 0L) {
+            throw new IllegalArgumentException("Timestamp must be non-negative");
+        }
         if (member == null) {
             throw new NullPointerException("Member must not be null");
         }
@@ -93,7 +112,7 @@ public final class RangeWatch {
         return Presence.unreachable(member, last.longValue() + OUT_OF_RANGE_AFTER_MS, silent);
     }
 
-    /** Members currently reachable, in the order they were first heard from. */
+    /** Members currently reachable, from least to most recent contact. */
     public List<Identity> reachableAt(long nowMillis) {
         List<Identity> reachable = new ArrayList<Identity>();
         for (Identity member : lastContactMillis.keySet()) {
@@ -115,7 +134,7 @@ public final class RangeWatch {
         return Collections.unmodifiableList(unreachable);
     }
 
-    /** Every member this watch knows about, in the order they were first heard from. */
+    /** Every member this watch knows about, from least to most recent contact. */
     public List<Identity> members() {
         return Collections.unmodifiableList(new ArrayList<Identity>(lastContactMillis.keySet()));
     }

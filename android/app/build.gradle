@@ -16,8 +16,8 @@ android {
         applicationId = "com.sidle.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "1.13.1"
+        versionCode = 28
+        versionName = "1.14.0"
 
         resourceConfigurations += ["en"]
     }
@@ -75,8 +75,9 @@ android {
 }
 
 dependencies {
-    // No runtime dependency at all: the crypto the app uses is the platform's own P-256, HKDF-SHA256,
-    // AES-GCM and ECDSA through CryptoBox. JUnit and Robolectric are test-only.
+    // Only the lightweight ML-KEM implementation is used from Bouncy Castle. Platform providers
+    // still supply P-256, ECDSA, HKDF primitives and AES-GCM; no second JCA provider is registered.
+    implementation "org.bouncycastle:bcprov-jdk15to18:1.87"
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.robolectric:robolectric:4.14.1"
 }

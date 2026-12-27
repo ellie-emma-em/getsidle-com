@@ -1,154 +1,145 @@
 # Sidle
 
-**Experimental offline messaging for Android, using Bluetooth Low Energy (BLE).**
+**Experimental offline messaging for Android over Bluetooth Low Energy.**
 
-Sidle lets nearby phones discover one another and exchange messages without an account, central
-server, or internet connection. It scans and advertises over BLE and uses GATT connections to
-exchange protocol frames. The app does not declare Android's `INTERNET` permission.
+Sidle lets phones that are near each other find one another and swap messages with no account, no
+server and no internet connection. Phones talk directly over BLE, and a message can be handed from
+one phone to the next until it reaches someone further away. The app does not ask for Android's
+`INTERNET` permission, because it has nothing to talk to.
 
-Sidle is a research-quality project, not a promise of guaranteed delivery, anonymity, or audited
-security. Read the security boundaries below before relying on it.
+This is research software. Delivery is a best effort, there is no anonymity, and the cryptography
+has not been independently reviewed. Please read the boundaries below before relying on it.
 
 [Project website](https://getsidle.com/) · [Source code](https://github.com/ellie-emma-em/getsidle-com)
 
 ## What you can do
 
-- **Join the Nearby room or create named rooms.** Room messages are signed broadcasts. Named rooms
-  have open membership: an invitation is a welcome or notification, not permission to join.
-- **Send person-to-person messages.** The peer-addressed direct path encrypts and signs message
-  contents; the separate invitation-based private-chat flow has the confidentiality gap described
-  below.
-- **Carry messages across other phones.** Bounded store-and-forward queues can retain traffic and
-  offer it again on later radio opportunities until a receipt, expiry, or eviction. Delivery is not
-  guaranteed.
-- **Publish a signed display name, interests, and an optional portrait.** A portrait is transferred
-  only after a request and the owner's explicit approval, and its bytes must match the announced
-  digest.
-- **Block a peer, hide an author in one room, and organize local named lists.** These controls are
-  local to your phone.
-- **Export and restore data explicitly.** Export writes a file you choose; restore merges supported
-  records rather than replacing the current store.
-- **Use the optional driving guard.** When enabled, speed from Android location callbacks can suspend
-  messaging and relaying. A manual driving switch remains available when no fine-location speed fix
-  is available.
+- **Talk in a room.** The open Nearby room needs no invitation, and a named room is a label rather
+  than a lock: anyone in range can see it, join it and read what is said in it. Room messages are
+  signed by their author and readable by anyone who hears them — that is what a room is.
+- **Start a private chat.** Two people, sealed end to end. The invitation, the answers, the words,
+  the acknowledgements and the portraits all travel in envelopes only the addressed phone can open.
+- **Message one person directly.** Same sealing, without the room around it.
+- **Let other phones carry your message.** A phone that hears traffic for somebody else keeps it and
+  offers it again later, within a hop budget, a lifetime and a queue size. Delivery is still not
+  guaranteed: the other phone may never come near.
+- **Publish a name, interests and a portrait.** Your name is a signed statement, not a claim about
+  who you are in real life. A portrait leaves your phone only after somebody asks and you agree, and
+  the bytes that arrive must match the digest your name announced.
+- **Block a person, hide an author in one room, keep local lists.** These controls act on your phone
+  and are not announced to anybody.
+- **Export and restore.** Export writes a readable file wherever you choose. Restore merges what it
+  finds into what the phone already holds.
+- **Use the driving guard.** When it is on, speed from Android's location callbacks, or a manual
+  switch, suspends sending and relaying.
 
-## Security and privacy boundaries
+## Private chats are private now, and were not before
 
-### On the radio
+Until this change, a private chat was only private in name. The invitation and the membership
+notices were sealed, but the words themselves went out as a signed room broadcast: any phone in
+range could read the text and pass it on, while the screen called the conversation encrypted. That
+was a defect in the code, and the earlier documentation pass recorded it as a known gap instead of
+fixing it. It is fixed now.
 
-| Traffic | Protection | What nearby receivers can learn |
+- Every private-chat body is sealed in an envelope addressed to one phone, and only that phone's
+  key opens it.
+- Membership decides who may send, read or acknowledge. An invitation that has not been accepted,
+  and a member who has left or been removed, can do none of the three. Leaving purges queued bodies
+  that were waiting to be sent.
+- There is no weaker fallback. If the other phone has not proved a post-quantum key, sending fails
+  and says so; it never quietly sends something breakable.
+- Queues left behind by older builds are migrated or dropped, so a plaintext private body written
+  before the upgrade is never offered to the air again.
+
+## Quantum-resistant confidentiality
+
+Message content is protected with a **hybrid** key exchange: the classical P-256 ECDH that Sidle
+already used, combined with **ML-KEM-768**, the key-encapsulation standard from NIST FIPS 203. The
+two shared secrets are mixed with HKDF-SHA256 into an AES-256-GCM key, and every message carries a
+fresh ephemeral key and a fresh ML-KEM encapsulation. An attacker has to break both halves to read
+the message.
+
+What that does and does not mean:
+
+- **Confidentiality** is post-quantum: traffic recorded today should stay closed to a future
+  quantum computer, as far as the ML-KEM-768 parameters hold.
+- **Authenticity is not.** Signatures are still classical ECDSA. A future quantum adversary could,
+  in principle, forge a message; it could not read one.
+- **Metadata is visible.** Identity hashes, message ids, timings, sizes, room identifiers and the
+  fact that two phones are talking are all in the clear. Sidle protects what you said, not that you
+  said it.
+- **There is no forward secrecy.** Envelopes are sealed to long-term keys, so a phone's keys plus a
+  recording of its traffic would open that traffic.
+- **Nobody has audited this.** "Hybrid post-quantum" is a design claim backed by test vectors and
+  protocol tests, not by an independent review.
+
+## What travels in the clear
+
+| Traffic | Who can read it | What is still visible |
 | --- | --- | --- |
-| Peer-addressed direct messages, sealed control traffic, and requested portraits | Ephemeral P-256 ECDH, HKDF-SHA256, AES-256-GCM, and ECDSA signatures | Contents are intended for the addressed recipient; envelope metadata remains visible |
-| Nearby and named-room messages | ECDSA author signatures; no encryption | The room, author identity, timestamp, message ID, and message body are readable by receivers and relays |
-| Invitation-based private-chat messages | Currently the same signed plaintext room-broadcast path | Message bodies are readable by receivers and relays; do not rely on the encrypted UI label |
-| Discovery and profile information | Direct profiles bind a public key to its identity hash; relayed cells are observations only | Identity hashes, public keys, timing, distance/presence information, and declared interests may be observed |
+| Private chat, direct messages, membership controls, portrait requests and pieces | Only the two phones | Identity hashes, message ids, times, sizes, the room id, the shape of the exchange |
+| Nearby and named-room messages | Anyone in range, and any phone carrying them | Author, room, time, message id and the text |
+| Receipts and key announcements | Anyone in range | A message id was delivered, and whose keys belong to whom |
+| Discovery | Anyone in range | Identity hashes, timing, rough distance, declared interests |
 
-An identity is the SHA-256 hash of an encoded public key. Sidle has no account registry, but it is
-**not anonymous**: direct envelopes expose participant identity hashes, message IDs, timestamps, and
-sender/ephemeral public keys. A display name is only a signed claim, not proof of a real-world
-identity.
+Your display name and portrait digest are not broadcast: they travel sealed to each phone that
+already knows you, which is why a stranger sees a hash rather than a name.
 
-The current confidentiality mechanisms are entirely classical. **R15 hybrid post-quantum direct
-confidentiality is proposed but not implemented.** Recorded traffic is not protected by Sidle against
-a future quantum adversary, and the design does not provide metadata anonymity.
+An identity is the SHA-256 hash of a phone's public key, so two phones can recognise each other
+without a registry — and a phone cannot claim an identity it does not hold the key for. It also means
+Sidle is **not anonymous**. A name is only ever what its owner signed.
 
-Blind relays do not authenticate every payload before carrying it. They can carry opaque encrypted
-envelopes and room lines from unknown authors; unknown-author room lines are not displayed. A
-known-author room line with a bad signature is not forwarded.
+## On your phone
 
-**Known private-chat gap:** creating an invitation-based private chat and exchanging its membership
-controls use sealed envelopes, but sending text in that conversation currently creates a signed
-plaintext room broadcast. Its receiver-side room check also does not enforce `JOINED` membership.
-The conversation's “encrypted” label therefore does not describe its current message-body protection.
-This is [conformance gap G-01](ARCHITECTURE.md#g-01-private-chat-confidentiality-and-membership),
-not a property visitors should assume from the private-chat name.
+- The identity key and the app's state file are encrypted with AES-GCM under a non-exportable
+  Android Keystore wrapping key. The identity key is generated in software, so it is protected as
+  data rather than by hardware; the post-quantum private key sits inside the same encrypted state
+  and is never exported anywhere.
+- Portrait JPEGs are ordinary app-private files. They are not separately encrypted.
+- Settings and crash diagnostics live outside the encrypted state file.
+- Android cloud backup and device extraction are disabled for app data. A manual export is still
+  plaintext: it holds conversations and peer public keys, and deliberately omits the private
+  identity key. Exporting does not empty the live queues.
+- Blocking is local and unannounced. It removes what this phone holds about that person and refuses
+  their traffic; it does not recall anything, and it does not touch rooms shared with other people.
+- The driving guard reads speed, never coordinates.
 
-### On your phone
+## Limits worth knowing before you rely on it
 
-- The software-generated P-256 private identity key and the main app-state JSON are encrypted at rest
-  with AES-GCM under a non-exportable Android Keystore wrapping key. The P-256 key itself is not
-  claimed to be hardware-generated or non-exportable.
-- Portrait JPEGs are separate app-private, content-addressed files and are **not separately encrypted
-  by Sidle**. Settings and crash diagnostics also live outside the main encrypted JSON state.
-- Android cloud backup and device extraction are disabled for app data. This does not make a manual
-  export confidential.
-- **A manual export is readable plaintext JSON.** It contains conversations and peer public keys. It
-  omits the private identity key and separate JPEG files. The exported `envelopes` array is empty;
-  queued room broadcasts and portrait-index metadata are still serialized. Exporting does not clear
-  the live direct-envelope queue.
-- Restore currently merges messages and adds previously unknown profiles and rooms. It is not a full
-  device clone and does not restore every exported collection or the private identity.
-- Blocking is local and unannounced. It removes local direct-chat history, queued envelopes involving
-  that peer, and portrait-request/transfer state. It does not erase remote copies or ordinary-room
-  history, and unblocking does not restore deleted state. Relay-only traffic between other parties
-  may still be carried. Per-room hiding is only a display filter.
-- The optional driving guard reads speed, not coordinates, from location callbacks. It retains only
-  speed and fix freshness; coordinates are not stored, logged, or transmitted by it.
+Delivery is best effort. A phone out of range for longer than a message lives (three days) never
+receives it. Rooms are open, so treat anything said in one as public in principle. Two phones that
+pass each other once may never meet again. The radio is Bluetooth: tens of metres, walls, battery
+savers and the other phone's screen being off all matter.
 
-No independent security review or formal cryptographic proof is documented.
+## Building and checking
+
+You need a JDK (9 or newer) and the Android SDK. Then, from the repository root:
+
+```sh
+./verify.sh
+```
+
+That one command runs everything that can be proved without a handset: the portable core suite with
+a plain JDK, the app's own tests on the JVM under Robolectric, and a clean offline release build.
+
+`./verify.sh` cannot tell you whether the radio works. Real BLE scanning and connections, the real
+Android Keystore, camera and JPEG decoding, OEM lifecycle behaviour and battery use are properties
+of hardware and of Android itself. Those live in an optional on-device smoke script:
+
+```sh
+./selftest.sh          # with a phone attached over adb
+```
+
+Each scenario in that script now also runs at build time against a real controller, so a regression
+shows up in CI rather than in a manual run across a desk.
 
 ## Requirements
 
-- **Phone:** Android 8.0 (API 26) or newer with Bluetooth Low Energy hardware.
-- **Runtime permissions:** Bluetooth/nearby-device permissions are required for discovery and GATT.
-  Android 11 and older also require fine location for BLE scanning. On newer versions, location is
-  requested for the optional speed guard; approximate-only permission leaves the manual driving
-  fallback. Notifications require permission on Android 13 and newer.
-- **Source builds:** JDK 17, Android SDK platform/build-tools 36, and the included Gradle wrapper.
-  The current app version is 1.13.1 (version code 27).
+Android 8.0 (API 26) or newer, a device with Bluetooth Low Energy, and the permissions the app asks
+for on first launch: nearby devices, and location, which older Android versions insist on before
+they will scan. Nothing else, and notably not the internet.
 
-## Install or build
+## More
 
-The [project website](https://getsidle.com/) contains the installation entry point. The hosted APK
-was not downloaded or validated during the source verification recorded below.
-
-To build a debug APK from a repository checkout:
-
-```sh
-cd android
-./gradlew assembleDebug
-```
-
-Output: `android/app/build/outputs/apk/debug/app-debug.apk`.
-
-For release builds, use `./gradlew assembleRelease` or `./gradlew bundleRelease` from `android/`.
-Release output is signed only when local `signing/keystore.properties` configuration exists;
-otherwise it is unsigned. See the [Android contributor guide](android/README.md) for SDK setup,
-signing, permissions, and release checks. Never commit signing material.
-
-## Verify
-
-From the repository root:
-
-```sh
-./build.sh                 # portable core tests and Java 8/portability gates; JDK 9+
-./apptest.sh               # Android app tests on the JVM; JDK 17 and Android SDK
-./selftest.sh [serial]     # seven debug-only checks on an attached Android runtime
-```
-
-Latest recorded source verification at code revision `d4904f1`:
-
-- **310/310 core checks passed**, including portability and boundary gates.
-- **80/80 app JUnit tests passed** under Robolectric.
-- A clean offline `assembleRelease` build passed, including release compilation, `lintVital`, R8,
-  resource shrinking, packaging, and assembly.
-- No device was attached, so the seven debug-only runtime cases were **not run**. Their “two-phone”
-  scenarios use two controllers and `LoopbackRadio` in one process, not two physical radios.
-
-## Current limitations
-
-Sidle is best-effort and experimental. Physical two-phone discovery/GATT/delivery, third-phone
-forwarding, reconnect and MTU behavior across vendors, field battery use, and OEM background-service
-behavior remain unverified. Queue limits can discard traffic before its three-day forwarding
-lifetime, and a receipt does not guarantee delivery to every room member.
-
-The private-chat confidentiality gap and the forwarding, expiry, discovery-presence, and room-receipt
-semantics that still need conformance decisions are recorded explicitly in
-[ARCHITECTURE.md](ARCHITECTURE.md#16-conformance-gaps); they are not presented as completed guarantees.
-
-## Documentation
-
-- [ARCHITECTURE.md](ARCHITECTURE.md) — normative intended architecture, implementation status,
-  requirement traceability, conformance gaps, and open decisions.
-- [android/README.md](android/README.md) — contributor build, signing, permission, storage, test,
-  emulator, and release details.
+[ARCHITECTURE.md](ARCHITECTURE.md) describes how the pieces fit, what each requirement means, and
+where the remaining limits are.

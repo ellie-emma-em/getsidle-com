@@ -178,8 +178,8 @@ public final class PhotoConsentTest {
 
         void sendRawPhoto(byte[] bytes) throws Exception {
             for (PhotoChunk piece : PhotoChunk.plan(bytes)) {
-                String wire = CryptoBox.seal(piece.encode(), vaultTwo.publicKeyBytes(), vaultOne,
-                        clock.nowMillis()).toWire();
+                String wire = CryptoBox.seal(piece.encode(), vaultTwo.publicKeyBytes(), vaultTwo.kemPublicKeyBytes(),
+                        vaultOne, clock.nowMillis()).toWire();
                 two.onRemoteFrame("E|" + FloodPolicy.MAX_HOPS + "|" + wire, -50);
             }
         }

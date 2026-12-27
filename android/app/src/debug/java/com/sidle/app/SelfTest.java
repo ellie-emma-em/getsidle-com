@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.BitmapFactory;
 import android.util.Log;
 
+import com.sidle.protocol.core.Envelope;
 import com.sidle.protocol.core.PeerProfile;
 import com.sidle.protocol.core.PhotoMeta;
 import com.sidle.protocol.core.Time;
@@ -142,10 +143,18 @@ public final class SelfTest {
         String namespace = "selftest.vault";
         clear(namespace);
         IdentityVault first = IdentityVault.load(context, namespace);
-        IdentityVault reloaded = IdentityVault.load(context, namespace);
         IdentityVault other = IdentityVault.load(context, "selftest.vault.other");
+        long now = System.currentTimeMillis();
+        Envelope beforeReload = CryptoBox.sealDirect("hybrid key survives reload",
+                first.publicKeyBytes(), first.kemPublicKeyBytes(), other, now);
+        IdentityVault reloaded = IdentityVault.load(context, namespace);
         check(first.identityHash().equals(reloaded.identityHash()),
                 "the same namespace reloads the same identity");
+        check(Arrays.equals(first.kemPublicKeyBytes(), reloaded.kemPublicKeyBytes()),
+                "the Keystore-wrapped ML-KEM seed reloads the same public key");
+        check("hybrid key survives reload".equals(
+                        CryptoBox.open(beforeReload, reloaded, now).text()),
+                "a reloaded Keystore identity decapsulates an earlier hybrid envelope");
         check(!first.identityHash().equals(other.identityHash()),
                 "a second namespace is a second identity");
         byte[] line = "name: Ruth".getBytes(StandardCharsets.UTF_8);

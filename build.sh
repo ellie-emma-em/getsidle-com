@@ -44,6 +44,10 @@ find "$ROOT/src/test/java" -name '*.java' -print | sort > build/test-sources.txt
 if ! "$JAVA" -cp build/classes/main:build/classes/test \
         com.sidle.protocol.test.AllTests > build/test-report.txt 2>&1; then
     cat build/test-report.txt
+if ! grep -q -E '^Test result: [1-9][0-9]* passed, 0 failed$' build/test-report.txt; then
+    echo "Core suite: FAIL no passing tests were reported" >&2
+    exit 1
+fi
     exit 1
 fi
 cat build/test-report.txt

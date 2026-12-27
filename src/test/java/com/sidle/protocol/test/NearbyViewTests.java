@@ -39,6 +39,20 @@ public final class NearbyViewTests {
         test("Reachable comes first, then named, then freshest", () -> reachableComesFirstThenNamedThenFreshest());
         test("An empty list stays empty and a null watch still works", () -> anEmptyListStaysEmptyAndANullWatchStillWorks());
         test("The distance bucket is the one that was stored", () -> theDistanceBucketIsTheOneThatWasStored());
+        test("A late or replayed sighting cannot move contact backwards", () -> aLateSightingCannotMoveContactBackwards());
+    }
+
+    private static void aLateSightingCannotMoveContactBackwards() {
+        Identity peer = Identity.fromIdentityHash(hash(7));
+        RangeWatch watch = RangeWatch.empty()
+                .withContact(peer, NOW)
+                .withContact(peer, NOW - 120_000L)
+                .withContact(peer, NOW - 1L);
+        assertEquals(0L, watch.presenceOf(peer, NOW).silentMillis());
+        assertTrue(watch.isReachable(peer, NOW + 179_000L));
+        // Only the newest sighting counts, so silence is measured from it.
+        assertFalse(watch.isReachable(peer, NOW + 180_000L));
+        assertEquals(1, watch.size());
     }
 
     private static void aVerifiedNameIsShownAndAnUnverifiedOneIsNot() {

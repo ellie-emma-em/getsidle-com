@@ -238,7 +238,7 @@ public final class RoomMembershipTests {
             }
         });
 
-        test("leaving keeps the history, the room, and the door open for a fresh invite",
+        test("leaving keeps private history but closes that membership incarnation forever",
                 new Harness.CheckedRunnable() {
                     public void run() {
                         Identity alice = who("alice");
@@ -262,8 +262,12 @@ public final class RoomMembershipTests {
                                         .withJoin(who("bob"));
                             }
                         });
-                        GroupChat reInvited = afterLeave.withInvite(bob).withJoin(bob);
-                        assertTrue(reInvited.isMember(bob));
+                        // A delayed accept or ciphertext cannot become valid in this room again.
+                        assertThrows(IllegalStateException.class, () -> afterLeave.withInvite(bob));
+                        GroupChat fresh = GroupChat.createPrivate(room("picnic-again"), "Picnic", alice)
+                                .withInvite(bob).withJoin(bob);
+                        assertFalse(afterLeave.id().equals(fresh.id()));
+                        assertTrue(fresh.isMember(bob));
                     }
                 });
 

@@ -18,7 +18,9 @@ import com.sidle.protocol.core.PhotoChunk;
 import com.sidle.protocol.core.PhotoIndex;
 import com.sidle.protocol.core.PhotoMeta;
 import com.sidle.protocol.core.PhotoRequest;
+import com.sidle.protocol.core.PrivateMessage;
 import com.sidle.protocol.core.Profile;
+import com.sidle.protocol.core.RangeWatch;
 import com.sidle.protocol.core.RoomFrame;
 import com.sidle.protocol.core.RoomLine;
 import com.sidle.protocol.core.RoomRecord;
@@ -50,7 +52,6 @@ public final class LocalStore {
     /** Encoded queue bytes, including each hop-count prefix. Bounds memory as well as item count. */
     private static final int MAX_ENVELOPE_BYTES = 512 * 1024;
     private static final int MAX_SEEN = 1200;
-    private static final long ENVELOPE_LIFETIME_MILLIS = FloodPolicy.MAX_AGE_MILLIS;
     /** How long an acknowledgement keeps being repeated, in case the first exchange failed. */
     private static final long ACK_LIFETIME_MILLIS = 120_000L;
     private static final int MAX_PENDING_ACKS = 512;
@@ -241,23 +242,39 @@ public final class LocalStore {
         if (incoming == null) {
             return;
         }
-        PeerProfile previous = profiles.get(incoming.identityHash());
-        PeerProfile profile = incoming;
-        if (previous != null) {
-            // A P frame carries a key and interests and says nothing about a name or a portrait, so a
-            // record rebuilt around a fresh sighting keeps what this phone already checked. The
-            // seven-argument constructor sets the name fields to empty values, which is why a name
-            // could be verified and then read back as "" a moment later.
-            boolean named = !incoming.username().isEmpty();
-            profile = new PeerProfile(incoming.identityHash(),
-                    incoming.publicKey() != null ? incoming.publicKey() : previous.publicKey(),
-                    incoming.interests().isEmpty() ? previous.interests() : incoming.interests(),
-                    incoming.observedAtMillis(), incoming.lastSeenMillis(),
-                    incoming.distanceBucket(), incoming.direct())
-                    .withName(named ? incoming.username() : previous.username(),
-                            named ? incoming.photoDigest() : previous.photoDigest(),
-                            named ? incoming.profileAtMillis() : previous.profileAtMillis());
+        if (incoming.hasHybridKey() && !HybridCapability.verifies(incoming)) {
+            throw new IllegalArgumentException("The peer hybrid key is not authenticated");
         }
+        PeerProfile previous = profiles.get(incoming.identityHash());
+        byte[] kemKey = incoming.kemPublicKey();
+        long kemGeneration = incoming.kemGeneration();
+        String kemSignature = incoming.kemSignature();
+        if (previous != null && previous.hasHybridKey()) {
+            if (!incoming.hasHybridKey() || incoming.kemGeneration() < previous.kemGeneration()) {
+                kemKey = previous.kemPublicKey();
+                kemGeneration = previous.kemGeneration();
+                kemSignature = previous.kemSignature();
+            } else if (incoming.kemGeneration() == previous.kemGeneration()
+                    && !java.util.Arrays.equals(kemKey, previous.kemPublicKey())) {
+                throw new IllegalArgumentException("Conflicting hybrid keys at one generation");
+            }
+        }
+        String username = incoming.username();
+        String photoDigest = incoming.photoDigest();
+        long profileAt = incoming.profileAtMillis();
+        if (previous != null && username.isEmpty()) {
+            username = previous.username();
+            photoDigest = previous.photoDigest();
+            profileAt = previous.profileAtMillis();
+        }
+        byte[] publicKey = incoming.hasPublicKey() ? incoming.publicKey()
+                : previous == null ? null : previous.publicKey();
+        Set<String> peerInterests = incoming.interests().isEmpty() && previous != null
+                ? previous.interests() : incoming.interests();
+        PeerProfile profile = new PeerProfile(incoming.identityHash(), publicKey, peerInterests,
+                incoming.observedAtMillis(), incoming.lastSeenMillis(), incoming.distanceBucket(),
+                incoming.direct(), username, photoDigest, profileAt,
+                kemKey, kemGeneration, kemSignature);
         profiles.put(profile.identityHash(), profile);
         pruneProfiles();
         save();
@@ -347,6 +364,17 @@ public final class LocalStore {
     public synchronized void putRoom(RoomRecord record) {
         if (record == null) {
             throw new NullPointerException("Room must not be null");
+        }
+        if (record.chat().kind() == GroupChat.Kind.PRIVATE
+                && (record.joinedIds().size() != GroupChat.PRIVATE_CHAT_SIZE
+                || !record.isMember(vault.identityHash()))) {
+            // Receipts repeat while an envelope repeats. Ending either side's private membership
+            // must therefore retire the receipts already owed, not merely reject future openings.
+            for (MessageRecord message : messages) {
+                if (message.incoming() && record.id().equals(message.roomId())) {
+                    acknowledgements.remove(message.id());
+                }
+            }
         }
         rooms.put(record.id(), record);
         save();
@@ -451,6 +479,10 @@ public final class LocalStore {
         } catch (IllegalArgumentException invalid) {
             throw new IllegalStateException("This room id is not valid", invalid);
         }
+        RoomRecord existing = rooms.get(room.value());
+        if (existing != null && existing.chat().kind() == GroupChat.Kind.PRIVATE) {
+            throw new IllegalStateException("Private-chat bodies must use a sealed envelope");
+        }
         String id = randomId();
         RoomLine draft = RoomLine.draft(room, id, vault.identityHash(), nowMillis, text);
         RoomLine line = draft.withSignature(CryptoBox.sign(draft.signedBytes(), vault));
@@ -469,10 +501,9 @@ public final class LocalStore {
      *
      * <p>The order below is the whole rule: a blocked author is silence, a line already seen is a
      * repeat, and a line whose signature does not match its words is refused outright — not stored,
-     * not shown, not passed on. Carrying never waits on reading: a line this phone cannot check,
-     * because it holds no key for the author, is still forwarded, because forwarding duty is not
-     * membership and not acquaintance. Only then does it matter whether this phone is in the room:
-     * a member keeps the words, anybody else just carries them.
+     * not shown, not passed on. Without a verified author key the line is likewise neither displayed
+     * nor relayed. Only then does it matter whether this phone is in the room: a member keeps the
+     * words, while a non-member with a verified author may still carry an open-room line.
      */
     public synchronized Received receiveRoomLine(RoomLine line, long nowMillis) {
         String id = line.messageId();
@@ -491,18 +522,20 @@ public final class LocalStore {
             // amplified by nobody.
             return Received.forged(author);
         }
+        if (!knownAuthor) {
+            return Received.stranger(author, false);
+        }
+        if (!FloodPolicy.withinLifetime(line.createdMillis(), nowMillis)) {
+            return Received.stale(author);
+        }
+        RoomRecord localRoom = rooms.get(line.room().value());
+        if (localRoom != null && localRoom.chat().kind() == GroupChat.Kind.PRIVATE) {
+            return Received.forged(author);
+        }
         markSeen(id);
-        // Worth carrying whether or not the words can be read here: one hop off its count, offered
-        // after a delay derived from its id so a crowd does not all transmit in the same instant.
-        // An author this phone has never met is carried unread, which is what lets a line cross a
-        // gap between two phones that have nobody in common.
         boolean carried = FloodPolicy.shouldForward(false, line.ttl(), line.createdMillis(), nowMillis)
                 && holdBroadcast(line.withTtl(FloodPolicy.nextTtl(line.ttl())),
                         nowMillis + FloodPolicy.jitterMillis(id));
-        if (!knownAuthor) {
-            save();
-            return Received.stranger(author, carried);
-        }
         if (!rooms.containsKey(line.room().value())
                 && !OpenRoom.id().value().equals(line.room().value())) {
             // Not this phone's conversation: it carries the line and keeps nothing.
@@ -543,7 +576,8 @@ public final class LocalStore {
                 changed = true;
                 continue;
             }
-            if (!FloodPolicy.withinLifetime(line.createdMillis(), nowMillis)) {
+            if (!FloodPolicy.withinLifetime(line.createdMillis(), nowMillis)
+                    || line.ttl() <= 0) {
                 entries.remove();
                 changed = true;
                 continue;
@@ -563,6 +597,38 @@ public final class LocalStore {
         return broadcasts.size();
     }
 
+    /**
+     * True when this phone still holds something worth offering right now.
+     *
+     * <p>Counting is not the question a radio asks. A queue can be full of entries that have run
+     * out of forwards or out of lifetime, and dialling for those would spend battery on work that
+     * {@link #pendingEnvelopes} and {@link #pendingBroadcasts} are about to discard.
+     */
+    public synchronized boolean hasPendingWork(long nowMillis) {
+        for (Map.Entry<String, String> entry : envelopes.entrySet()) {
+            try {
+                Envelope envelope = Envelope.fromWire(wireOf(entry.getValue()));
+                if (ttlOf(entry.getValue()) > 0 && FloodPolicy.withinLifetime(
+                        envelope.createdAtMillis(), envelope.expiresAtMillis(), nowMillis)) {
+                    return true;
+                }
+            } catch (RuntimeException unreadable) {
+                // An entry that no longer decodes is not work; the next scan drops it.
+            }
+        }
+        for (Map.Entry<String, Held> entry : broadcasts.entrySet()) {
+            try {
+                RoomLine line = RoomLine.decode(entry.getValue().line);
+                if (line.ttl() > 0 && FloodPolicy.withinLifetime(line.createdMillis(), nowMillis)) {
+                    return true;
+                }
+            } catch (RuntimeException unreadable) {
+                // Same again: an unreadable line is not a reason to dial.
+            }
+        }
+        return false;
+    }
+
     /** Stops offering a line, because somebody confirmed it. */
     public synchronized boolean dropBroadcast(String messageId) {
         if (messageId == null || broadcasts.remove(messageId) == null) {
@@ -573,6 +639,9 @@ public final class LocalStore {
     }
 
     private boolean holdBroadcast(RoomLine line, long offerAtMillis) {
+        if (line.ttl() <= 0) {
+            return false;
+        }
         String encoded = line.encode();
         if (encodedBytes(encoded) > MAX_BROADCAST_BYTES) {
             return false;
@@ -618,6 +687,11 @@ public final class LocalStore {
         save();
     }
 
+    /** When this phone last signed a profile, so the next one can be made newer rather than equal. */
+    public synchronized long myProfileAtMillis() {
+        return myProfileAtMillis;
+    }
+
     /**
      * Sends one membership frame to one peer, sealed in the ordinary way.
      *
@@ -631,10 +705,12 @@ public final class LocalStore {
             return null;
         }
         PeerProfile profile = profiles.get(peerId);
-        if (profile == null || !profile.hasPublicKey()) {
+        if (profile == null || !profile.hasPublicKey()
+                || !profile.hasHybridKey() || !HybridCapability.verifies(profile)) {
             return null;
         }
-        Envelope envelope = CryptoBox.seal(plaintext, profile.publicKey(), vault, nowMillis);
+        Envelope envelope = CryptoBox.seal(plaintext, profile.publicKey(),
+                profile.kemPublicKey(), vault, nowMillis);
         String id = envelope.messageIdHex();
         if (seenEnvelopeIds.contains(id)) {
             return null;
@@ -652,7 +728,11 @@ public final class LocalStore {
         if (profile == null || !profile.hasPublicKey()) {
             throw new IllegalStateException("This peer has not shared a public key yet");
         }
-        Envelope envelope = CryptoBox.seal(text.trim(), profile.publicKey(), vault, nowMillis);
+        if (!profile.hasHybridKey() || !HybridCapability.verifies(profile)) {
+            throw new IllegalStateException("Waiting for this peer's signed hybrid encryption key");
+        }
+        Envelope envelope = CryptoBox.sealDirect(text.trim(), profile.publicKey(),
+                profile.kemPublicKey(), vault, nowMillis);
         String id = envelope.messageIdHex();
         if (seenEnvelopeIds.contains(id)) {
             throw new IllegalStateException("Message identifier collision");
@@ -666,6 +746,59 @@ public final class LocalStore {
         trimMessages();
         save();
         return id;
+    }
+
+    /** Sends a two-person private body only as authenticated hybrid ciphertext, never as B|. */
+    public synchronized MessageRecord sendPrivateMessage(String roomId, String text, long nowMillis) {
+        RoomRecord room = rooms.get(roomId);
+        String self = vault.identityHash();
+        if (room == null || room.chat().kind() != GroupChat.Kind.PRIVATE
+                || !room.isMember(self) || room.joinedIds().size() != GroupChat.PRIVATE_CHAT_SIZE) {
+            throw new IllegalStateException("Both people must accept this private chat before sending");
+        }
+        String recipient = null;
+        for (String member : room.joinedIds()) {
+            if (!self.equals(member)) {
+                recipient = member;
+            }
+        }
+        if (recipient == null) {
+            throw new IllegalStateException("The private-chat recipient is not a joined member");
+        }
+        PeerProfile profile = profiles.get(recipient);
+        if (profile == null || !profile.hasPublicKey()
+                || !profile.hasHybridKey() || !HybridCapability.verifies(profile)) {
+            throw new IllegalStateException("Waiting for the recipient's signed hybrid encryption key");
+        }
+        String body = PrivateMessage.encode(roomId, text.trim());
+        Envelope envelope = CryptoBox.seal(body, profile.publicKey(), profile.kemPublicKey(),
+                vault, nowMillis);
+        String id = envelope.messageIdHex();
+        if (seenEnvelopeIds.contains(id) || !enqueue(envelope, nowMillis)) {
+            throw new IllegalStateException("This private message could not be queued");
+        }
+        markSeen(id);
+        MessageRecord record = new MessageRecord(id, recipient, MessageRecord.DIRECTION_OUT,
+                text.trim(), nowMillis, MessageRecord.STATE_QUEUED, roomId);
+        messages.add(record);
+        trimMessages();
+        save();
+        return record;
+    }
+
+    /** Stops locally queued private bodies for an ended membership incarnation. */
+    public synchronized void purgePrivateQueue(String roomId) {
+        boolean changed = false;
+        for (MessageRecord message : messages) {
+            if (message.inRoom() && roomId.equals(message.roomId())
+                    && MessageRecord.DIRECTION_OUT.equals(message.direction())
+                    && MessageRecord.STATE_QUEUED.equals(message.state())) {
+                changed = envelopes.remove(message.id()) != null || changed;
+            }
+        }
+        if (changed) {
+            save();
+        }
     }
 
     /** A marker this phone wrote about somebody's presence: no envelope, no sender, no receipt. */
@@ -682,13 +815,17 @@ public final class LocalStore {
     /**
      * Applies one receipt after the controller has verified its signature and the acker's key.
      *
-     * <p>A room line is one broadcast: any valid signed receipt stops its retransmission. A direct
-     * message or sealed control frame is addressed to one person, so only that recipient can retire
-     * it. A receipt from any other identity changes nothing.
+     * <p>A receipt is a claim to be someone this message was for. A sealed private message is for
+     * one person, so only that person's receipt counts. A named room proves membership, so only a
+     * joined member counts. The open room has no membership to check, so the only thing that can be
+     * asked is whether the acker was here when the message was sent: presence is passed in as the
+     * watch the controller held before it accepted the receipt, which is why replayed or invented
+     * receipts from strangers cannot retire a broadcast.
      *
      * @return true when stored state changed; repeated or misattributed receipts return false
      */
-    public synchronized boolean applyReceipt(String wireId, String ackerId) {
+    public synchronized boolean applyReceipt(String wireId, String ackerId, RangeWatch watch,
+                                             long nowMillis) {
         if (wireId == null || wireId.isEmpty() || ackerId == null || ackerId.isEmpty()) {
             return false;
         }
@@ -699,12 +836,24 @@ public final class LocalStore {
                 continue;
             }
             if (message.inRoom()) {
+                RoomRecord room = rooms.get(message.roomId());
+                boolean privateRecipient = room != null
+                        && room.chat().kind() == GroupChat.Kind.PRIVATE
+                        && ackerId.equals(message.peerId());
+                boolean namedMember = room != null && room.chat().kind() == GroupChat.Kind.ROOM
+                        && room.joinedIds().contains(ackerId);
+                boolean openParticipant = OpenRoom.id().value().equals(message.roomId())
+                        && wasReachable(watch, ackerId, nowMillis);
+                if (!privateRecipient && !namedMember && !openParticipant) {
+                    continue;
+                }
                 if (!MessageRecord.STATE_DELIVERED.equals(message.state())) {
                     messages.set(i, message.withState(MessageRecord.STATE_DELIVERED));
                     changed = true;
                 }
-                // One signed line is the whole transmission, not one envelope per room member.
-                changed = broadcasts.remove(wireId) != null || changed;
+                if (room == null || room.chat().kind() != GroupChat.Kind.PRIVATE) {
+                    changed = broadcasts.remove(wireId) != null || changed;
+                }
             } else if (ackerId.equals(message.peerId())
                     && !MessageRecord.STATE_DELIVERED.equals(message.state())) {
                 messages.set(i, message.withState(MessageRecord.STATE_DELIVERED));
@@ -730,6 +879,24 @@ public final class LocalStore {
     }
 
     /**
+     * Whether the open room can credit this acker with having been there.
+     *
+     * <p>A malformed identity hash is not a participant, and neither is somebody this phone has no
+     * contact with. Presence is the only evidence the open room has, since by design it has no
+     * roster to consult.
+     */
+    private static boolean wasReachable(RangeWatch watch, String ackerId, long nowMillis) {
+        if (watch == null) {
+            return false;
+        }
+        try {
+            return watch.isReachable(Identity.fromIdentityHash(ackerId), nowMillis);
+        } catch (RuntimeException malformed) {
+            return false;
+        }
+    }
+
+    /**
      * Handles a decrypted or relayed envelope. Envelopes addressed to another identity are
      * stored as opaque ciphertext for forwarding.
      *
@@ -741,6 +908,9 @@ public final class LocalStore {
     public synchronized Received receiveEnvelope(Envelope envelope, long nowMillis, int ttlRemaining)
             throws CryptoBox.CryptoException {
         String id = envelope.messageIdHex();
+        if (!CryptoBox.verifyForRelay(envelope, nowMillis)) {
+            return Received.forged(envelope.senderIdHex());
+        }
         if (envelope.recipientIdHex().equals(vault.identityHash())
                 && blockedIds.contains(envelope.senderIdHex())) {
             // Refused at the door: not decrypted, not stored, not acknowledged. Silence is the only
@@ -749,6 +919,16 @@ public final class LocalStore {
         }
         if (seenEnvelopeIds.contains(id)) {
             if (envelope.recipientIdHex().equals(vault.identityHash())) {
+                MessageRecord previousMessage = messageById(id);
+                if (previousMessage != null && previousMessage.incoming() && previousMessage.inRoom()) {
+                    RoomRecord currentRoom = rooms.get(previousMessage.roomId());
+                    if (currentRoom == null
+                            || currentRoom.chat().kind() == GroupChat.Kind.PRIVATE) {
+                        // A delayed private-body repeat must not resurrect a receipt after either
+                        // person has left. The transcript may remain, but membership is checked now.
+                        requirePrivateMembership(currentRoom, envelope.senderIdHex());
+                    }
+                }
                 // The sender is still offering an envelope this phone already has, which means the
                 // receipt it owes has not arrived yet: a receipt is worth repeating for as long as
                 // the message is worth repeating, and a lost one therefore heals itself.
@@ -764,13 +944,29 @@ public final class LocalStore {
             // Relay-only traffic remains opaque ciphertext and is never decrypted here. The hop
             // count travels outside the signature, so a carrier can lower it without touching what
             // the sender signed. An expired copy or one with no forwards left is not queued.
-            markSeen(id);
+            if (ttlRemaining <= 0) {
+                return Received.relayed(envelope.senderIdHex(), false);
+            }
             boolean carried = enqueue(envelope,
                     FloodPolicy.nextTtl(Math.min(ttlRemaining, FloodPolicy.MAX_HOPS)), nowMillis);
-            save();
+            if (carried) {
+                markSeen(id);
+                save();
+            }
             return Received.relayed(envelope.senderIdHex(), carried);
         }
         CryptoBox.Opened opened = CryptoBox.open(envelope, vault, nowMillis);
+        PrivateMessage privateMessage = null;
+        if (!opened.isDirectText() && PrivateMessage.looksLike(opened.text())) {
+            try {
+                privateMessage = PrivateMessage.decode(opened.text());
+            } catch (IllegalArgumentException malformed) {
+                throw new CryptoBox.CryptoException("Malformed private-chat payload", malformed);
+            }
+            requirePrivateMembership(rooms.get(privateMessage.roomId()), opened.senderId());
+        }
+        // Only a fully authenticated, structurally valid payload earns replay suppression and a
+        // receipt. An invalid private payload must not be acknowledged or poison its message id.
         markSeen(id);
         acknowledgements.put(id, new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis));
         capAcknowledgements();
@@ -785,6 +981,16 @@ public final class LocalStore {
                 ? previous.withSeen(nowMillis, previous.distanceBucket(), true)
                 : new PeerProfile(opened.senderId(), envelope.senderPublicKey(), observed, nowMillis,
                         nowMillis, previous == null ? 2 : previous.distanceBucket(), true));
+        if (privateMessage != null) {
+            MessageRecord stored = new MessageRecord(id, opened.senderId(),
+                    MessageRecord.DIRECTION_IN, privateMessage.text(), opened.createdAtMillis(),
+                    MessageRecord.STATE_RECEIVED, privateMessage.roomId());
+            messages.add(stored);
+            trimMessages();
+            pruneProfiles();
+            save();
+            return Received.message(opened.senderId(), stored);
+        }
         if (PhotoRequest.looksLikeRequestFrame(opened.text())
                 || PhotoChunk.looksLikeChunkFrame(opened.text())) {
             // A photo request or one piece of a photo. Neither is a message: it is never a line in a
@@ -817,18 +1023,34 @@ public final class LocalStore {
         return Received.message(opened.senderId(), stored);
     }
 
+    private void requirePrivateMembership(RoomRecord room, String senderId)
+            throws CryptoBox.CryptoException {
+        if (room == null || room.chat().kind() != GroupChat.Kind.PRIVATE
+                || !room.isMember(vault.identityHash()) || !room.isMember(senderId)
+                || room.joinedIds().size() != GroupChat.PRIVATE_CHAT_SIZE) {
+            throw new CryptoBox.CryptoException("Private-chat membership is no longer valid");
+        }
+    }
+
+    private MessageRecord messageById(String id) {
+        for (MessageRecord message : messages) {
+            if (id.equals(message.id())) {
+                return message;
+            }
+        }
+        return null;
+    }
+
     public synchronized List<Offer> pendingEnvelopes(long nowMillis, int maximum,
                                                      String excludeSenderId) {
-        long cutoff = nowMillis - ENVELOPE_LIFETIME_MILLIS;
         ArrayList<Offer> result = new ArrayList<Offer>();
         ArrayList<String> expired = new ArrayList<String>();
         for (Map.Entry<String, String> entry : envelopes.entrySet()) {
             try {
                 int ttl = ttlOf(entry.getValue());
                 Envelope envelope = Envelope.fromWire(wireOf(entry.getValue()));
-                if (envelope.expiresAtMillis() < nowMillis
-                        || envelope.createdAtMillis() < cutoff
-                        || ttl <= 0) {
+                if (!FloodPolicy.withinLifetime(envelope.createdAtMillis(),
+                        envelope.expiresAtMillis(), nowMillis) || ttl <= 0) {
                     expired.add(entry.getKey());
                     continue;
                 }
@@ -977,8 +1199,7 @@ public final class LocalStore {
      * sender signed and a carrier may only lower the count.
      */
     private boolean enqueue(Envelope envelope, int ttlRemaining, long nowMillis) {
-        if (ttlRemaining <= 0 || envelope.expiresAtMillis() < nowMillis
-                || envelope.createdAtMillis() < nowMillis - ENVELOPE_LIFETIME_MILLIS) {
+        if (ttlRemaining <= 0 || !CryptoBox.verifyForRelay(envelope, nowMillis)) {
             return false;
         }
         String stored = ttlRemaining + "|" + envelope.toWire();
@@ -1069,6 +1290,9 @@ public final class LocalStore {
             if (profileArray != null) {
                 for (int i = 0; i < profileArray.length(); i++) {
                     PeerProfile profile = restoreProfile(profileArray.getJSONObject(i));
+                    if (profile.hasHybridKey() && !HybridCapability.verifies(profile)) {
+                        profile = profile.withHybridKey(null, 0L, "");
+                    }
                     profiles.put(profile.identityHash(), profile);
                 }
             }
@@ -1190,11 +1414,60 @@ public final class LocalStore {
         } catch (Exception failure) {
             throw new IllegalStateException("Sidle's encrypted local state is unreadable", failure);
         }
-        if (capEnvelopes() | capBroadcasts()) {
-            // State written by an older build may exceed today's limits. Persist the same bounded
-            // snapshot immediately rather than redoing the eviction after every launch.
+        boolean pruned = capEnvelopes() | capBroadcasts();
+        pruned = dropUnsendableQueueEntries() | pruned;
+        if (pruned) {
+            // State written by an older build may exceed today's limits or still hold work this
+            // build must never send. Persist the same bounded snapshot immediately rather than
+            // redoing the pruning after every launch.
             save();
         }
+    }
+
+    /**
+     * Drops queued work an older build could still put on the air.
+     *
+     * <p>Before private chats were sealed end to end, their words travelled as ordinary room lines.
+     * Nothing on this phone may send such a line again, so a held line that belongs to a private
+     * room — or one that no longer decodes at all — is discarded at start-up. An envelope entry this
+     * phone wrote before it had a hybrid key is dropped for the same reason: no peer can open it
+     * now, and re-offering it would only broadcast an address it can no longer use.
+     *
+     * <p>The transcript is left alone. Those words were really said on this phone, and forgetting
+     * them is a different decision from refusing to repeat them.
+     */
+    private boolean dropUnsendableQueueEntries() {
+        boolean changed = false;
+        Iterator<Map.Entry<String, Held>> lines = broadcasts.entrySet().iterator();
+        while (lines.hasNext()) {
+            Map.Entry<String, Held> entry = lines.next();
+            boolean unsendable;
+            try {
+                RoomLine line = RoomLine.decode(entry.getValue().line);
+                RoomRecord room = rooms.get(line.room().value());
+                unsendable = room != null && room.chat().kind() == GroupChat.Kind.PRIVATE;
+            } catch (RuntimeException unreadable) {
+                unsendable = true;
+            }
+            if (unsendable) {
+                lines.remove();
+                changed = true;
+            }
+        }
+        Iterator<Map.Entry<String, String>> queued = envelopes.entrySet().iterator();
+        while (queued.hasNext()) {
+            Map.Entry<String, String> entry = queued.next();
+            try {
+                Envelope envelope = Envelope.fromWire(wireOf(entry.getValue()));
+                if (!envelope.isHybrid() && envelope.senderIdHex().equals(vault.identityHash())) {
+                    queued.remove();
+                    changed = true;
+                }
+            } catch (RuntimeException unreadable) {
+                // An entry that will not parse can never be offered, and the next scan drops it.
+            }
+        }
+        return changed;
     }
 
     /**
@@ -1215,6 +1488,11 @@ public final class LocalStore {
             item.put("id", profile.identityHash());
             if (profile.hasPublicKey()) {
                 item.put("pub", Base64.encodeToString(profile.publicKey(), Base64.NO_WRAP));
+            }
+            if (profile.hasHybridKey()) {
+                item.put("kem", Base64.encodeToString(profile.kemPublicKey(), Base64.NO_WRAP));
+                item.put("kgen", profile.kemGeneration());
+                item.put("ksig", profile.kemSignature());
             }
             JSONArray peerInterests = new JSONArray();
             for (String interest : profile.interests()) {
@@ -1415,6 +1693,9 @@ public final class LocalStore {
             if (profileArray != null) {
                 for (int i = 0; i < profileArray.length(); i++) {
                     PeerProfile profile = restoreProfile(profileArray.getJSONObject(i));
+                    if (profile.hasHybridKey() && !HybridCapability.verifies(profile)) {
+                        profile = profile.withHybridKey(null, 0L, "");
+                    }
                     if (!profiles.containsKey(profile.identityHash())) {
                         profiles.put(profile.identityHash(), profile);
                         addedProfiles++;
@@ -1475,10 +1756,13 @@ public final class LocalStore {
                 peerInterests.add(peerInterestArray.getString(j));
             }
         }
+        String kem = item.optString("kem", "");
+        byte[] kemKey = kem.isEmpty() ? null : Base64.decode(kem, Base64.NO_WRAP);
         return new PeerProfile(id, key, peerInterests, item.optLong("obs"), item.optLong("seen"),
                 item.optInt("bucket", 2), item.optBoolean("direct", false),
                 item.optString("name", ""), item.optString("photo", ""),
-                item.optLong("pat", 0L));
+                item.optLong("pat", 0L), kemKey, item.optLong("kgen", 0L),
+                item.optString("ksig", ""));
     }
 
     private static MessageRecord restoreMessage(JSONObject item) throws JSONException {
@@ -1530,6 +1814,8 @@ public final class LocalStore {
         public static final int FORGED = 8;
         /** A room line for a conversation this phone is not in: carried when possible, not read. */
         public static final int FOREIGN = 9;
+        /** A message outside the accepted age/future-clock window. */
+        public static final int STALE = 10;
 
         public final int kind;
         public final String senderId;
@@ -1596,6 +1882,10 @@ public final class LocalStore {
 
         static Received foreign(String senderId, boolean carried) {
             return new Received(FOREIGN, senderId, null, null, null, null, carried);
+        }
+
+        static Received stale(String senderId) {
+            return result(STALE, senderId, null, null, null, null);
         }
 
         /** True when something new and addressed to this phone was stored or handed on. */

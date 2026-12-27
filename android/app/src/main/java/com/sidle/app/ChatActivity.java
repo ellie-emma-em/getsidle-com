@@ -285,25 +285,46 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
                     ? getString(room.chat().joinedCount() < GroupChat.PRIVATE_CHAT_SIZE
                             ? R.string.dm_pending_suffix : R.string.dm_sealed_suffix, members)
                     : members);
-            // Who is in range is not a condition for speaking: a line is signed, offered once, and
-            // carried by whoever hears it, so it waits in the queue rather than being refused.
-            canSend = room.isMember(selfId());
+            // Who is in range is not a condition for speaking: a line waits in the queue. A private
+            // send additionally needs both accepted members and the recipient's verified hybrid key.
+            boolean privateChat = room.chat().kind() == GroupChat.Kind.PRIVATE;
+            boolean membershipReady = !privateChat
+                    || joined == GroupChat.PRIVATE_CHAT_SIZE;
+            boolean keyReady = true;
+            if (privateChat && membershipReady) {
+                PeerProfile recipient = null;
+                for (String member : room.joinedIds()) {
+                    if (!selfId().equals(member)) {
+                        recipient = controller.profile(member);
+                        break;
+                    }
+                }
+                keyReady = HybridCapability.verifies(recipient);
+            }
+            canSend = room.isMember(selfId()) && membershipReady && keyReady;
             if (!room.isMember(selfId())) {
                 guard = getString(R.string.guard_not_member);
+            } else if (!membershipReady) {
+                guard = getString(R.string.guard_private_waiting);
+            } else if (!keyReady) {
+                guard = getString(R.string.guard_waiting_hybrid);
             } else if (!controller.isOnline()) {
                 guard = getString(R.string.guard_offline_queued);
             }
         } else {
             PeerProfile profile = controller.profile(peerId);
-            canSend = profile != null && profile.hasPublicKey();
+            boolean hasIdentity = profile != null && profile.hasPublicKey();
+            canSend = HybridCapability.verifies(profile);
             setSubtitle(canSend
                     ? getString(R.string.dm_subtitle_ready)
                     : getString(R.string.dm_subtitle_nokey));
             if (controller.isBlocked(peerId)) {
                 guard = getString(R.string.guard_blocked);
                 canSend = false;
-            } else if (!canSend) {
+            } else if (!hasIdentity) {
                 guard = getString(R.string.guard_move_close);
+            } else if (!canSend) {
+                guard = getString(R.string.guard_waiting_hybrid);
             } else if (!controller.isOnline()) {
                 guard = getString(R.string.guard_offline_queued);
             }

@@ -162,5 +162,57 @@ final class MotionGossipTests {
             assertThrows(UnsupportedOperationException.class, () -> next.nodes().clear());
             assertThrows(UnsupportedOperationException.class, () -> next.outgoingFrames().clear());
         });
+
+        test("Discovery is bounded and recent contact protects an active node from eviction", () -> {
+            TestSupport.Fixture f = fixture();
+            MeshGossipProtocol engine = f.engine();
+            for (int i = 0; i < MeshGossipProtocol.MAX_NODES; i++) {
+                engine = engine.receive(origin(id("bounded-" + i), 99_900L));
+            }
+            Identity active = id("bounded-0");
+            Identity oldest = id("bounded-1");
+            engine = engine.receive(origin(active, 99_950L)).clearOutgoingFrames();
+            engine = engine.receive(origin(id("bounded-extra"), 99_990L));
+            assertEquals(Integer.valueOf(MeshGossipProtocol.MAX_NODES),
+                    Integer.valueOf(engine.nodes().size()));
+            assertTrue(engine.nodes().containsKey(active));
+            assertFalse(engine.nodes().containsKey(oldest));
+            assertTrue(engine.outgoingFrames().size() <= MeshGossipProtocol.MAX_OUTGOING_FRAMES);
+        });
+
+        test("A full relay history fails closed and expired tags cannot restart a stale loop", () -> {
+            TestSupport.Fixture f = fixture();
+            MeshGossipProtocol engine = f.engine();
+            Cell firstRelay = null;
+            for (int i = 0; i < MeshGossipProtocol.MAX_SEEN_FRAMES; i++) {
+                engine = engine.receive(origin(id("seen-" + i), 99_900L));
+                if (i == 0) {
+                    firstRelay = engine.outgoingFrames().get(0);
+                }
+            }
+            assertEquals(Integer.valueOf(MeshGossipProtocol.MAX_SEEN_FRAMES),
+                    Integer.valueOf(engine.seenFrameCount()));
+            engine = engine.clearOutgoingFrames();
+            MeshGossipProtocol full = engine.receive(origin(id("seen-overflow"), 99_900L));
+            assertTrue(full.outgoingFrames().isEmpty());
+            assertEquals(Integer.valueOf(MeshGossipProtocol.MAX_SEEN_FRAMES),
+                    Integer.valueOf(full.seenFrameCount()));
+            assertSame(full, full.receive(firstRelay));
+
+            f.time.advance(MeshGossipProtocol.SEEN_FRAME_RETENTION_MILLIS + 1_000L);
+            MeshGossipProtocol expired = full.receive(firstRelay);
+            assertTrue(expired.outgoingFrames().isEmpty());
+            assertTrue(expired.node(firstRelay.identity()).freshness().isStale());
+        });
+
+        test("Future discovery beyond the uniform skew is never relayed", () -> {
+            TestSupport.Fixture f = fixture();
+            long accepted = 100_000L + com.sidle.protocol.core.FloodPolicy.MAX_FUTURE_SKEW_MILLIS;
+            MeshGossipProtocol atBoundary = f.engine().receive(origin(id("future-edge"), accepted));
+            assertEquals(Integer.valueOf(1), Integer.valueOf(atBoundary.outgoingFrames().size()));
+            MeshGossipProtocol beyond = f.engine().receive(origin(id("future-beyond"), accepted + 1L));
+            assertTrue(beyond.nodes().containsKey(id("future-beyond")));
+            assertTrue(beyond.outgoingFrames().isEmpty());
+        });
     }
 }

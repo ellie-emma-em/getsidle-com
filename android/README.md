@@ -10,7 +10,8 @@ com.sidle.app                  BLE, Keystore, Android lifecycle, UI and applicat
 ```
 
 `app/build.gradle` compiles both `app/src/main/java` and `../../src/main/java` into the module.
-There is no forked Android copy of the protocol and no runtime library dependency.
+There is no forked Android copy of the protocol. The one runtime library is Bouncy Castle, used only
+for its lightweight ML-KEM implementation; everything else comes from the platform providers.
 
 ## Build
 
@@ -34,16 +35,24 @@ Run `../build.sh` as the core portability and regression gate before packaging t
 ### Tests
 
 ```sh
-../build.sh                  # 310 core checks, Java 8 target and portability gates
-../apptest.sh                # 80 app JUnit tests on the JVM
+../verify.sh                 # everything below that needs no handset, in one command
+../build.sh                  # 340 core checks, Java 8 target and portability gates
+../apptest.sh --offline      # 110 app tests on the JVM under Robolectric
 ../selftest.sh [serial]      # seven debug-only cases on an attached Android runtime
 ```
 
 The JVM suite uses JUnit 4.13.2 and Robolectric 4.14.1; both are test-only dependencies. It covers
-application copy and widgets, persistence rules, signatures and receipts, queue bounds, portrait
-consent and transfer, notifications and window insets. `IdentityVault` has a package-private
-in-memory constructor so tests can create independent phones without a real Keystore; the signing,
-ECDH and AES-GCM implementations remain the production ones.
+application copy and widgets, the encrypted vault and its failure modes, hybrid sealing against NIST
+known-answer vectors, private-chat membership and queue migration, receipts, reachability, queue
+bounds, portrait consent and transfer, notifications and window insets. `IdentityVault` has a
+package-private in-memory constructor so tests can create independent phones without a real
+Keystore; the signing, ECDH, ML-KEM and AES-GCM implementations remain the production ones.
+
+Five of the tests are whole flows between two phones: an inner `Phones` harness builds two
+controllers, two stores and a loopback radio in one process. A name crosses and is acknowledged, a
+portrait waits for the owner's consent, a room is announced and joined, a photo published in the same
+instant as a name still arrives, and a private chat is proved not to put its words on the wire. These
+are the build-time counterparts of the two-phone device cases below.
 
 The debug self-test defines these seven cases:
 
@@ -57,12 +66,15 @@ The debug self-test defines these seven cases:
 
 They live in `app/src/debug/`, use the application id `com.sidle.app.debug`, and are excluded from
 release builds. The two-phone cases use two controllers and `LoopbackRadio` in one process, not two
-physical radios. These seven cases were **not run** in the verification recorded below.
+physical radios. They exist for what a JVM cannot provide — the real Android Keystore, the camera and
+JPEG decoder, the real BLE stack — and each flow they exercise also runs at build time. They were
+**not run** in the verification recorded below, because no device was attached.
 
 ### Verification for this working tree
 
-- `../build.sh`: **310/310 core checks passed**, including Java 8 compilation and portability gates.
-- `../apptest.sh --offline`: **80/80 app tests passed**.
+- `../verify.sh`: **PASS** — 340/340 core checks, 110/110 app tests, and a clean offline release build.
+- `../build.sh`: **340/340 core checks passed**, including Java 8 compilation and portability gates.
+- `../apptest.sh --offline`: **110/110 app tests passed**.
 - `assembleRelease --offline`: succeeded, including release compilation, `lintVital`, R8, resource
   shrinking, packaging and the locally configured APK signing step.
 - The release manifest contains no `INTERNET` permission; release output retains the manifest entry
@@ -93,8 +105,8 @@ Never commit a keystore, password or signing properties.
 | applicationId | `com.sidle.app` (debug: `com.sidle.app.debug`) |
 | minSdk | 26 (Android 8.0) |
 | targetSdk / compileSdk | 36 |
-| version | 1.13.1 (code 27) |
-| runtime dependencies | none; no AndroidX runtime, Play services or network library |
+| version | 1.14.0 (code 28) |
+| runtime dependencies | Bouncy Castle 1.87 (ML-KEM only); no AndroidX runtime, Play services or network library |
 | declared test dependencies | JUnit 4.13.2 and Robolectric 4.14.1 |
 | Android backup / transfer | disabled; cloud backup and device transfer exclude app data |
 | user export | separate, user-initiated plain JSON; not encrypted by Sidle |

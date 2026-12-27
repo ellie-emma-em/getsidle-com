@@ -4,37 +4,48 @@ import com.sidle.protocol.extension.Geolocation;
 import com.sidle.protocol.extension.Radio;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Immutable mesh-gossip state and deterministic transition function. Radio is used only for
  * availability; actual transmission belongs to RadioTransport. Each receive returns a new state.
+ *
+ * <p>Discovery and relay history are bounded. A full fresh relay history fails closed: the node
+ * may still update local discovery, but it does not emit a relay whose tag it cannot retain.
+ * Entries become evictable only after every frame admitted at their arrival would be stale, so
+ * bounded storage cannot turn an old relay tag into a fresh forwarding opportunity.
  */
 public final class MeshGossipProtocol {
+    public static final int MAX_NODES = 512;
+    public static final int MAX_SEEN_FRAMES = 2048;
+    public static final int MAX_OUTGOING_FRAMES = 256;
+    /** Five-minute accepted future skew plus the inclusive 30-second staleness threshold. */
+    public static final long SEEN_FRAME_RETENTION_MILLIS =
+            FloodPolicy.MAX_FUTURE_SKEW_MILLIS + StalenessThreshold.STALE_THRESHOLD_MILLIS;
+
     private final Identity relayIdentity;
     private final Radio radio;
     private final Geolocation geolocation;
     private final FreshnessCalculator freshnessCalculator;
     private final SelfGating selfGating;
     private final Map<Identity, Node> nodes;
-    private final Set<SeenFrame> seenFrames;
+    private final Map<SeenFrame, Long> seenFrames;
     private final long nextRelayNonce;
     private final List<Cell> outgoingFrames;
 
     public MeshGossipProtocol(Identity relayIdentity, Radio radio, Geolocation geolocation,
                               FreshnessCalculator freshnessCalculator, SelfGating selfGating) {
         this(relayIdentity, radio, geolocation, freshnessCalculator, selfGating,
-                Collections.<Identity, Node>emptyMap(), Collections.<SeenFrame>emptySet(),
+                Collections.<Identity, Node>emptyMap(), Collections.<SeenFrame, Long>emptyMap(),
                 1L, Collections.<Cell>emptyList());
     }
 
     private MeshGossipProtocol(Identity relayIdentity, Radio radio, Geolocation geolocation,
                                FreshnessCalculator freshnessCalculator, SelfGating selfGating,
-                               Map<Identity, Node> nodes, Set<SeenFrame> seenFrames,
+                               Map<Identity, Node> nodes, Map<SeenFrame, Long> seenFrames,
                                long nextRelayNonce, List<Cell> outgoingFrames) {
         if (relayIdentity == null || radio == null || geolocation == null
                 || freshnessCalculator == null || selfGating == null) {
@@ -49,7 +60,8 @@ public final class MeshGossipProtocol {
         this.freshnessCalculator = freshnessCalculator;
         this.selfGating = selfGating;
         this.nodes = immutableNodes(nodes);
-        this.seenFrames = Collections.unmodifiableSet(new LinkedHashSet<SeenFrame>(seenFrames));
+        this.seenFrames = Collections.unmodifiableMap(
+                new LinkedHashMap<SeenFrame, Long>(seenFrames));
         this.nextRelayNonce = nextRelayNonce;
         this.outgoingFrames = Collections.unmodifiableList(new ArrayList<Cell>(outgoingFrames));
     }
@@ -71,11 +83,19 @@ public final class MeshGossipProtocol {
             return this;
         }
 
+        Freshness freshness = freshnessCalculator.calculate(cell.observedAtMillis());
+        long now = freshness.evaluatedAtMillis();
+        LinkedHashMap<SeenFrame, Long> nextSeen = pruneSeen(seenFrames, now);
         SeenFrame incomingTag = null;
         if (cell.isRelayed()) {
             incomingTag = new SeenFrame(cell.relaySender(), cell.relayNonce());
-            if (seenFrames.contains(incomingTag)) {
-                return this;
+            if (nextSeen.containsKey(incomingTag)) {
+                if (nextSeen.size() == seenFrames.size()) {
+                    return this;
+                }
+                return new MeshGossipProtocol(relayIdentity, radio, geolocation,
+                        freshnessCalculator, selfGating, nodes, nextSeen, nextRelayNonce,
+                        outgoingFrames);
             }
         }
 
@@ -90,29 +110,51 @@ public final class MeshGossipProtocol {
             interests = previous == null ? InterestSet.empty() : previous.interests();
         }
 
-        Freshness freshness = freshnessCalculator.calculate(cell.observedAtMillis());
-        LinkedHashMap<Identity, Node> nextNodes = new LinkedHashMap<Identity, Node>(nodes);
-        nextNodes.put(cell.identity(), new Node(cell.identity(), interests, freshness));
-
-        LinkedHashSet<SeenFrame> nextSeen = new LinkedHashSet<SeenFrame>(seenFrames);
+        // Remember an incoming relay when space exists, even if this node will not forward it.
+        // When fresh history is full, omission deliberately disables relaying below.
+        boolean incomingRemembered = true;
         if (incomingTag != null) {
-            nextSeen.add(incomingTag);
+            if (nextSeen.size() < MAX_SEEN_FRAMES) {
+                nextSeen.put(incomingTag, Long.valueOf(now));
+            } else {
+                incomingRemembered = false;
+            }
         }
 
-        ArrayList<Cell> nextOutgoing = new ArrayList<Cell>(outgoingFrames);
-        long nextNonce = nextRelayNonce;
+        LinkedHashMap<Identity, Node> nextNodes = new LinkedHashMap<Identity, Node>(nodes);
+        // Remove before put so eviction order follows the latest observation, not first discovery.
+        nextNodes.remove(cell.identity());
+        nextNodes.put(cell.identity(), new Node(cell.identity(), interests, freshness));
+        while (nextNodes.size() > MAX_NODES) {
+            Iterator<Identity> oldest = nextNodes.keySet().iterator();
+            oldest.next();
+            oldest.remove();
+        }
+
+        boolean clockAdmitsRelay = cell.observedAtMillis() <= now
+                || cell.observedAtMillis() - now <= FloodPolicy.MAX_FUTURE_SKEW_MILLIS;
+        boolean canRememberOwnTag = nextSeen.size() < MAX_SEEN_FRAMES;
         boolean shouldRelay = !known
                 && !freshness.isStale()
                 && selfGating.allowsRelaying()
-                && radio.isAvailable();
+                && radio.isAvailable()
+                && clockAdmitsRelay
+                && incomingRemembered
+                && canRememberOwnTag;
 
+        long nextNonce = nextRelayNonce;
+        ArrayList<Cell> nextOutgoing = new ArrayList<Cell>(outgoingFrames);
         if (shouldRelay) {
             if (nextNonce == Long.MAX_VALUE) {
                 throw new IllegalStateException("Relay nonce space exhausted");
             }
             Cell relay = cell.relayedBy(relayIdentity, nextNonce);
             nextOutgoing.add(relay);
-            nextSeen.add(new SeenFrame(relay.relaySender(), relay.relayNonce()));
+            while (nextOutgoing.size() > MAX_OUTGOING_FRAMES) {
+                nextOutgoing.remove(0);
+            }
+            nextSeen.put(new SeenFrame(relay.relaySender(), relay.relayNonce()),
+                    Long.valueOf(now));
             nextNonce++;
         }
 
@@ -142,6 +184,7 @@ public final class MeshGossipProtocol {
             throw new IllegalArgumentException("Cannot update interests for an unknown peer");
         }
         LinkedHashMap<Identity, Node> nextNodes = new LinkedHashMap<Identity, Node>(nodes);
+        nextNodes.remove(identity);
         nextNodes.put(identity, node.withInterests(interests));
         return new MeshGossipProtocol(relayIdentity, radio, geolocation, freshnessCalculator,
                 selfGating, nextNodes, seenFrames, nextRelayNonce, outgoingFrames);
@@ -169,6 +212,11 @@ public final class MeshGossipProtocol {
         return nodes.get(identity);
     }
 
+    /** Test/telemetry view; relay tags themselves remain private implementation state. */
+    public int seenFrameCount() {
+        return seenFrames.size();
+    }
+
     public long nextRelayNonce() {
         return nextRelayNonce;
     }
@@ -193,6 +241,20 @@ public final class MeshGossipProtocol {
             copy.put(key, value);
         }
         return Collections.unmodifiableMap(copy);
+    }
+
+    private static LinkedHashMap<SeenFrame, Long> pruneSeen(
+            Map<SeenFrame, Long> frames, long now) {
+        LinkedHashMap<SeenFrame, Long> result = new LinkedHashMap<SeenFrame, Long>(frames);
+        Iterator<Map.Entry<SeenFrame, Long>> iterator = result.entrySet().iterator();
+        while (iterator.hasNext()) {
+            long seenAt = iterator.next().getValue().longValue();
+            // Both values are non-negative. This ordering avoids subtraction overflow.
+            if (now >= seenAt && now - seenAt >= SEEN_FRAME_RETENTION_MILLIS) {
+                iterator.remove();
+            }
+        }
+        return result;
     }
 
     /** Sender + nonce is the relay-loop identity; origin beacons are not relay tags. */

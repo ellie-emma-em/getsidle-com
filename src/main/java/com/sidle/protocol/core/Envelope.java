@@ -8,19 +8,19 @@ import java.util.Arrays;
 import java.util.Base64;
 
 /**
- * Immutable encrypted store-and-forward payload. Relays can route it without reading it.
- *
- * Binary layout (big endian):
- * magic(4) version(1) type(1) flags(2) createdAt(8) expiresAt(8) messageId(16)
- * senderId(32) recipientId(32) senderPublic(len16) ephemeralPublic(len16) iv(12)
- * ciphertext(len16) signature(len16)
+ * Immutable encrypted store-and-forward payload. Version 1 is retained for historical decoding;
+ * version 2 adds an ML-KEM ciphertext and recipient key id to the classical ECDH envelope.
  */
 public final class Envelope {
     public static final int MAGIC = 0x464E3101;
     public static final byte VERSION = 1;
+    public static final byte HYBRID_VERSION = 2;
     public static final byte TYPE_MESSAGE = 1;
     public static final int MAX_WIRE_BYTES = 48 * 1024;
+    public static final int KEM_KEY_ID_BYTES = 32;
+    public static final int KEM_CIPHERTEXT_BYTES = 1088;
 
+    private final byte version;
     private final long createdAtMillis;
     private final long expiresAtMillis;
     private final byte[] messageId;
@@ -28,6 +28,8 @@ public final class Envelope {
     private final byte[] recipientId;
     private final byte[] senderPublicKey;
     private final byte[] ephemeralPublicKey;
+    private final byte[] kemKeyId;
+    private final byte[] kemCiphertext;
     private final byte[] iv;
     private final byte[] ciphertext;
     private final byte[] signature;
@@ -36,6 +38,19 @@ public final class Envelope {
                     byte[] senderId, byte[] recipientId, byte[] senderPublicKey,
                     byte[] ephemeralPublicKey, byte[] iv, byte[] ciphertext,
                     byte[] signature) {
+        this(VERSION, createdAtMillis, expiresAtMillis, messageId, senderId, recipientId,
+                senderPublicKey, ephemeralPublicKey, new byte[0], new byte[0], iv,
+                ciphertext, signature);
+    }
+
+    public Envelope(byte version, long createdAtMillis, long expiresAtMillis, byte[] messageId,
+                    byte[] senderId, byte[] recipientId, byte[] senderPublicKey,
+                    byte[] ephemeralPublicKey, byte[] kemKeyId, byte[] kemCiphertext,
+                    byte[] iv, byte[] ciphertext, byte[] signature) {
+        if (version != VERSION && version != HYBRID_VERSION) {
+            throw new IllegalArgumentException("Unsupported envelope version");
+        }
+        this.version = version;
         this.createdAtMillis = createdAtMillis;
         this.expiresAtMillis = expiresAtMillis;
         this.messageId = copy(messageId, 16, "messageId");
@@ -43,9 +58,22 @@ public final class Envelope {
         this.recipientId = copy(recipientId, 32, "recipientId");
         this.senderPublicKey = bounded(senderPublicKey, 512, "senderPublicKey");
         this.ephemeralPublicKey = bounded(ephemeralPublicKey, 512, "ephemeralPublicKey");
+        this.kemKeyId = version == HYBRID_VERSION
+                ? copy(kemKeyId, KEM_KEY_ID_BYTES, "kemKeyId") : empty(kemKeyId, "kemKeyId");
+        this.kemCiphertext = version == HYBRID_VERSION
+                ? copy(kemCiphertext, KEM_CIPHERTEXT_BYTES, "kemCiphertext")
+                : empty(kemCiphertext, "kemCiphertext");
         this.iv = copy(iv, 12, "iv");
         this.ciphertext = bounded(ciphertext, MAX_WIRE_BYTES, "ciphertext");
         this.signature = bounded(signature, 512, "signature");
+    }
+
+    public byte version() {
+        return version;
+    }
+
+    public boolean isHybrid() {
+        return version == HYBRID_VERSION;
     }
 
     public long createdAtMillis() {
@@ -88,6 +116,14 @@ public final class Envelope {
         return ephemeralPublicKey.clone();
     }
 
+    public byte[] kemKeyId() {
+        return kemKeyId.clone();
+    }
+
+    public byte[] kemCiphertext() {
+        return kemCiphertext.clone();
+    }
+
     public byte[] iv() {
         return iv.clone();
     }
@@ -100,14 +136,18 @@ public final class Envelope {
         return signature.clone();
     }
 
+    /** Version 1 AAD is byte-for-byte unchanged; version 2 authenticates its complete header. */
     public byte[] aad() {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        out.write(senderId, 0, senderId.length);
-        out.write(recipientId, 0, recipientId.length);
-        out.write(messageId, 0, messageId.length);
-        writeLong(out, createdAtMillis);
-        writeLong(out, expiresAtMillis);
-        return out.toByteArray();
+        if (version == VERSION) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            out.write(senderId, 0, senderId.length);
+            out.write(recipientId, 0, recipientId.length);
+            out.write(messageId, 0, messageId.length);
+            writeLong(out, createdAtMillis);
+            writeLong(out, expiresAtMillis);
+            return out.toByteArray();
+        }
+        return encodeHybrid(false, false);
     }
 
     /** Bytes covered by the sender's signature (everything except the signature itself). */
@@ -130,7 +170,11 @@ public final class Envelope {
         if (wire.length() > MAX_WIRE_BYTES * 2) {
             throw new IllegalArgumentException("Envelope is too large");
         }
-        return fromBytes(Base64.getUrlDecoder().decode(wire));
+        byte[] decoded = Base64.getUrlDecoder().decode(wire);
+        if (!Base64.getUrlEncoder().withoutPadding().encodeToString(decoded).equals(wire)) {
+            throw new IllegalArgumentException("Envelope must use canonical unpadded base64url");
+        }
+        return fromBytes(decoded);
     }
 
     public static Envelope fromBytes(byte[] bytes) {
@@ -142,7 +186,8 @@ public final class Envelope {
             if (in.readInt() != MAGIC) {
                 throw new IllegalArgumentException("Bad envelope magic");
             }
-            if (in.readByte() != VERSION) {
+            byte version = in.readByte();
+            if (version != VERSION && version != HYBRID_VERSION) {
                 throw new IllegalArgumentException("Unsupported envelope version");
             }
             if (in.readByte() != TYPE_MESSAGE) {
@@ -158,14 +203,21 @@ public final class Envelope {
             byte[] recipientId = readExact(in, 32);
             byte[] senderPublic = readSized(in, 512);
             byte[] ephemeralPublic = readSized(in, 512);
+            byte[] kemKeyId = new byte[0];
+            byte[] kemCiphertext = new byte[0];
+            if (version == HYBRID_VERSION) {
+                kemKeyId = readExact(in, KEM_KEY_ID_BYTES);
+                kemCiphertext = readSized(in, KEM_CIPHERTEXT_BYTES);
+            }
             byte[] iv = readExact(in, 12);
             byte[] ciphertext = readSized(in, MAX_WIRE_BYTES);
             byte[] signature = readSized(in, 512);
             if (in.read() != -1) {
                 throw new IllegalArgumentException("Trailing envelope bytes");
             }
-            return new Envelope(created, expires, messageId, senderId, recipientId,
-                    senderPublic, ephemeralPublic, iv, ciphertext, signature);
+            return new Envelope(version, created, expires, messageId, senderId, recipientId,
+                    senderPublic, ephemeralPublic, kemKeyId, kemCiphertext, iv,
+                    ciphertext, signature);
         } catch (IllegalArgumentException failure) {
             throw failure;
         } catch (Exception failure) {
@@ -174,11 +226,15 @@ public final class Envelope {
     }
 
     private byte[] encode(boolean includeSignature) {
+        return encodeHybrid(includeSignature, true);
+    }
+
+    private byte[] encodeHybrid(boolean includeSignature, boolean includeCiphertext) {
         try {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(buffer);
             out.writeInt(MAGIC);
-            out.writeByte(VERSION);
+            out.writeByte(version);
             out.writeByte(TYPE_MESSAGE);
             out.writeShort(0);
             out.writeLong(createdAtMillis);
@@ -188,10 +244,16 @@ public final class Envelope {
             out.write(recipientId);
             writeSized(out, senderPublicKey);
             writeSized(out, ephemeralPublicKey);
+            if (version == HYBRID_VERSION) {
+                out.write(kemKeyId);
+                writeSized(out, kemCiphertext);
+            }
             out.write(iv);
-            writeSized(out, ciphertext);
-            if (includeSignature) {
-                writeSized(out, signature);
+            if (includeCiphertext) {
+                writeSized(out, ciphertext);
+                if (includeSignature) {
+                    writeSized(out, signature);
+                }
             }
             out.flush();
             return buffer.toByteArray();
@@ -224,6 +286,13 @@ public final class Envelope {
             throw new IllegalArgumentException(name + " must be " + expected + " bytes");
         }
         return value.clone();
+    }
+
+    private static byte[] empty(byte[] value, String name) {
+        if (value == null || value.length != 0) {
+            throw new IllegalArgumentException(name + " is only present in hybrid envelopes");
+        }
+        return new byte[0];
     }
 
     private static byte[] bounded(byte[] value, int maximum, String name) {

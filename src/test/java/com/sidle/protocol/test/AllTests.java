@@ -19,6 +19,8 @@ public final class AllTests {
         RoomDirectoryTests.register();
         RoomRosterTests.register();
         EnvelopeTests.register();
+        HybridEnvelopeTests.register();
+        PrivateMessageTests.register();
         MessageRecordTests.register();
         RoomRecordTests.register();
         PeerProfileTests.register();

@@ -17,6 +17,8 @@ public final class FloodPolicyTests {
         nothingIsForwardedTwice();
         oldLinesAreDropped();
         jitterIsTheSameEveryTime();
+        extremeClockValuesCannotOverflowIntoValidity();
+        terminalTrafficIsReadableButNeverForwarded();
     }
 
     private static void threeForwards() {
@@ -57,6 +59,36 @@ public final class FloodPolicyTests {
                         Harness.assertFalse(FloodPolicy.withinLifetime(0L, T0));
                     }
                 });
+    }
+
+    private static void extremeClockValuesCannotOverflowIntoValidity() {
+        Harness.test("extreme timestamps and future clocks fail without subtraction overflow",
+                () -> {
+                    Harness.assertFalse(FloodPolicy.withinLifetime(Long.MAX_VALUE - 10L,
+                            Long.MAX_VALUE, 0L));
+                    Harness.assertFalse(FloodPolicy.withinLifetime(0L, Long.MAX_VALUE,
+                            Long.MAX_VALUE));
+                    Harness.assertTrue(FloodPolicy.withinLifetime(1L,
+                            1L + FloodPolicy.MAX_AGE_MILLIS, 1L));
+                    Harness.assertTrue(FloodPolicy.withinLifetime(
+                            FloodPolicy.MAX_FUTURE_SKEW_MILLIS,
+                            FloodPolicy.MAX_FUTURE_SKEW_MILLIS + FloodPolicy.MAX_AGE_MILLIS, 0L));
+                    Harness.assertFalse(FloodPolicy.withinLifetime(
+                            FloodPolicy.MAX_FUTURE_SKEW_MILLIS + 1L,
+                            FloodPolicy.MAX_FUTURE_SKEW_MILLIS + 1L + FloodPolicy.MAX_AGE_MILLIS,
+                            0L));
+                    Harness.assertFalse(FloodPolicy.withinLifetime(-1L, 10L, 0L));
+                    Harness.assertFalse(FloodPolicy.withinLifetime(0L, -1L, 0L));
+                });
+    }
+
+    private static void terminalTrafficIsReadableButNeverForwarded() {
+        Harness.test("TTL zero remains locally readable but has no forwarding path", () -> {
+            Harness.assertTrue(FloodPolicy.withinLifetime(T0,
+                    T0 + FloodPolicy.MAX_AGE_MILLIS, T0));
+            Harness.assertFalse(FloodPolicy.shouldForward(false, 0, T0, T0));
+            Harness.assertFalse(FloodPolicy.shouldForward(false, -1, T0, T0));
+        });
     }
 
     private static void jitterIsTheSameEveryTime() {
