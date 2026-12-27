@@ -122,13 +122,13 @@ public final class PhotoInbox {
         return completedMeta;
     }
 
-    /** 0-100 for a transfer in flight, or -1 when this peer is not sending that photo. */
-    public synchronized int progress(String peerHash, String digest) {
+    /** Received pieces for a transfer in flight, or -1 when this peer is not sending that photo. */
+    public synchronized int receivedPieces(String peerHash, String digest) {
         Transfer transfer = transfers.get(peerHash + "|" + digest);
         if (transfer == null) {
             return -1;
         }
-        return (transfer.parts.size() * 100) / transfer.total;
+        return transfer.parts.size();
     }
 
     /**
@@ -160,12 +160,22 @@ public final class PhotoInbox {
         transfers.remove(peerHash + "|" + digest);
     }
 
-    /** Drops everything; used when the phone is reset rather than when a photo is refused. */
-    public synchronized void clear() {
-        transfers.clear();
-        delivered.clear();
-        completedBytes = null;
-        completedMeta = null;
+    /** Drops every in-flight and remembered transfer from one peer, for example when it is blocked. */
+    public synchronized void forgetPeer(String peerHash) {
+        requirePeer(peerHash);
+        String prefix = peerHash + "|";
+        Iterator<String> incoming = transfers.keySet().iterator();
+        while (incoming.hasNext()) {
+            if (incoming.next().startsWith(prefix)) {
+                incoming.remove();
+            }
+        }
+        Iterator<String> sent = delivered.keySet().iterator();
+        while (sent.hasNext()) {
+            if (sent.next().startsWith(prefix)) {
+                sent.remove();
+            }
+        }
     }
 
     private void expire(long nowMillis) {

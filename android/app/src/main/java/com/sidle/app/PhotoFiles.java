@@ -122,33 +122,6 @@ public final class PhotoFiles {
         return file.isFile() && file.delete();
     }
 
-    public synchronized int storedCount() {
-        String[] names = folder.list();
-        return names == null ? 0 : names.length;
-    }
-
-    public synchronized long storedBytes() {
-        File[] files = folder.listFiles();
-        if (files == null) {
-            return 0L;
-        }
-        long total = 0L;
-        for (File file : files) {
-            total += file.length();
-        }
-        return total;
-    }
-
-    public synchronized void deleteAll() {
-        File[] files = folder.listFiles();
-        if (files == null) {
-            return;
-        }
-        for (File file : files) {
-            file.delete();
-        }
-    }
-
     /**
      * Turns a picked image into a photo this mesh will carry.
      *

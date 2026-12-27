@@ -1,9 +1,7 @@
 package com.sidle.protocol.sim;
 
-import com.sidle.protocol.core.Beacon;
 import com.sidle.protocol.core.Cell;
 import com.sidle.protocol.core.FrameCodec;
-import com.sidle.protocol.core.Message;
 import com.sidle.protocol.extension.Radio;
 import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
@@ -32,7 +30,6 @@ public final class SimulatedRadio implements Radio, FrameSink {
     private FrameSink inbound;
     private boolean available = true;
     private int abandonedPartials;
-    private long lastDelayMillis;
 
     public SimulatedRadio(String nodeId, SimulatedNetwork network) {
         this(nodeId, network, 0);
@@ -48,7 +45,6 @@ public final class SimulatedRadio implements Radio, FrameSink {
         this.nodeId = nodeId;
         this.network = network;
         this.fragmentChars = fragmentChars;
-        this.lastDelayMillis = network.defaultDelayMillis();
     }
 
     /** Wires the inbound half of the seam, normally the transport's receive hook. */
@@ -105,18 +101,6 @@ public final class SimulatedRadio implements Radio, FrameSink {
     }
 
     @Override
-    public Object onTransmit(Object frame) {
-        requirePayload(frame);
-        return null;
-    }
-
-    @Override
-    public Object onReceiveDelayMs(Object frame) {
-        requirePayload(frame);
-        return Long.valueOf(lastDelayMillis);
-    }
-
-    @Override
     public boolean isAvailable() {
         return available;
     }
@@ -128,7 +112,6 @@ public final class SimulatedRadio implements Radio, FrameSink {
     /** Network callback: reassembles fragmented frames before handing them to the transport. */
     @Override
     public void deliver(String fromNode, Object payload) {
-        lastDelayMillis = network.defaultDelayMillis();
         if (!(payload instanceof Chunk)) {
             deliverInbound(fromNode, payload);
             return;
@@ -165,8 +148,8 @@ public final class SimulatedRadio implements Radio, FrameSink {
     }
 
     private static void requirePayload(Object frame) {
-        if (!(frame instanceof Cell) && !(frame instanceof Beacon) && !(frame instanceof Message)) {
-            throw new IllegalArgumentException("Radio payload must be a Cell, Beacon, or Message");
+        if (!(frame instanceof Cell)) {
+            throw new IllegalArgumentException("Radio payload must be a Cell");
         }
     }
 

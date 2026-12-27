@@ -8,7 +8,7 @@ public final class AllTests {
         DataModelTests.register();
         FreshnessDistanceInterestTests.register();
         MotionGossipTests.register();
-        TransportEncryptionBatteryTests.register();
+        TransportTests.register();
         IntegrationPortabilityTests.register();
         ConnectPolicyTests.register();
         GroupModelTests.register();

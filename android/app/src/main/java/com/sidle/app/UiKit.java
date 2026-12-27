@@ -83,11 +83,6 @@ final class UiKit {
         return view;
     }
 
-    /** The quiet line under a heading. */
-    static TextView sub(Context context, CharSequence value) {
-        return text(context, value, 12.5f, color(context, R.color.fn_muted), false);
-    }
-
     /** The app bar's second line: a green dot, then what the dot means right now. */
     static TextView liveSub(Context context, CharSequence value) {
         TextView view = text(context, live(context, value), 12f, color(context, R.color.fn_muted),

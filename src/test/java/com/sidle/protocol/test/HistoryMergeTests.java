@@ -4,7 +4,6 @@ import static com.sidle.protocol.test.Harness.assertEquals;
 import static com.sidle.protocol.test.Harness.assertFalse;
 import static com.sidle.protocol.test.Harness.assertSame;
 import static com.sidle.protocol.test.Harness.assertThrows;
-import static com.sidle.protocol.test.Harness.assertTrue;
 import static com.sidle.protocol.test.Harness.test;
 
 import com.sidle.protocol.core.HistoryMerge;
@@ -26,10 +25,9 @@ import java.util.Set;
  * policy written down as tests.
  *
  * <p>Each rule below corresponds to a way a naive union loses something: a receipt un-delivered by an older
- * file, two lines shuffling because they share a millisecond, a room key replaced by a corrupt copy from
- * another phone, a profile dropped while its conversation is still on screen and with it the key needed to
- * reply. None of these are visible in a screenshot, which is exactly why they are tested here rather than
- * checked by eye.
+ * file, two lines shuffling because they share a millisecond, or a profile dropped while its conversation
+ * is still on screen and with it the key needed to reply. None of these are visible in a screenshot, which
+ * is exactly why they are tested here rather than checked by eye.
  */
 public final class HistoryMergeTests {
 
@@ -39,7 +37,7 @@ public final class HistoryMergeTests {
     public static void register() {
         aMergeKeepsWhatIsStoredAndAddsWhatIsNew();
         aBackupCannotUnDeliverALineThisPhoneSawDelivered();
-        aBackupThatKnowsDeliveryUpgradesAQueuedLineButKeepsThisPhonesCopies();
+        aBackupThatKnowsDeliveryUpgradesAQueuedLine();
         theTranscriptIsOrderedByInstantAndThenById();
         theCapDropsTheOldestLines();
         mergingTheSameFileTwiceChangesNothing();
@@ -76,22 +74,21 @@ public final class HistoryMergeTests {
         });
     }
 
-    private static void aBackupThatKnowsDeliveryUpgradesAQueuedLineButKeepsThisPhonesCopies() {
-        test("a backup that knows a line was delivered upgrades it, without importing its receipts", new Harness.CheckedRunnable() {
+    private static void aBackupThatKnowsDeliveryUpgradesAQueuedLine() {
+        test("a backup that knows a line was delivered upgrades the local state", new Harness.CheckedRunnable() {
             public void run() {
-                MessageRecord queued = new MessageRecord("a", "", MessageRecord.DIRECTION_OUT, "hi", 1L,
-                        MessageRecord.STATE_QUEUED, "room", Arrays.asList("alpha", "beta"),
-                        Collections.singletonList(new MessageRecord.Part("wire-a", "alpha", 0L)));
-                MessageRecord fromFile = new MessageRecord("a", "", MessageRecord.DIRECTION_OUT, "hi", 1L,
-                        MessageRecord.STATE_DELIVERED, "room", Arrays.asList("alpha", "beta"),
-                        Collections.singletonList(new MessageRecord.Part("their-wire", "alpha", 5L)));
+                MessageRecord queued = new MessageRecord("a", "local-peer",
+                        MessageRecord.DIRECTION_OUT, "hi", 1L, MessageRecord.STATE_QUEUED, "room");
+                MessageRecord fromFile = new MessageRecord("a", "file-peer",
+                        MessageRecord.DIRECTION_OUT, "different text", 99L,
+                        MessageRecord.STATE_DELIVERED, "other-room");
                 List<MessageRecord> merged = HistoryMerge.merge(Collections.singletonList(queued),
                         Collections.singletonList(fromFile));
                 assertEquals(MessageRecord.STATE_DELIVERED, merged.get(0).state());
-                assertEquals(Integer.valueOf(1), Integer.valueOf(merged.get(0).parts().size()),
-                        "the copies are this phone's envelopes, not the other phone's");
-                assertEquals("wire-a", merged.get(0).parts().get(0).wireId());
-                assertFalse(merged.get(0).complete(), "the receipt in the file was not adopted as evidence");
+                assertEquals("local-peer", merged.get(0).peerId());
+                assertEquals("hi", merged.get(0).text());
+                assertEquals(Long.valueOf(1L), Long.valueOf(merged.get(0).createdAtMillis()));
+                assertEquals("room", merged.get(0).roomId());
             }
         });
     }

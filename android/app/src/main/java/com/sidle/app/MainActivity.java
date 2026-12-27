@@ -11,7 +11,6 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -33,6 +32,13 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.sidle.protocol.core.AffinityGroup;
+import com.sidle.protocol.core.MessageRecord;
+import com.sidle.protocol.core.PeerProfile;
+import com.sidle.protocol.core.RoomDirectory;
+import com.sidle.protocol.core.RoomRecord;
+import com.sidle.protocol.core.UiText;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -41,12 +47,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import com.sidle.protocol.core.AffinityGroup;
-import com.sidle.protocol.core.MessageRecord;
-import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.UiText;
-import com.sidle.protocol.core.RoomDirectory;
-import com.sidle.protocol.core.RoomRecord;
 
 /** Main screen: Nearby mode, peers, interests, driving guard, diagnostics. */
 public final class MainActivity extends android.app.Activity implements MeshController.Listener {
@@ -483,7 +483,8 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         new AlertDialog.Builder(this)
                 .setTitle("Before Nearby mode")
                 .setMessage("Sidle uses Bluetooth to discover nearby phones and exchange "
-                        + "encrypted messages through them.\n\n"
+                        + "messages through them. Room messages are signed but not encrypted; "
+                        + "direct messages and requested portraits are encrypted.\n\n"
                         + "Optional precise location is read only for your speed, so messaging "
                         + "and relaying pause while you drive. Coordinates are never stored, "
                         + "logged, or transmitted. No account or cloud server is used.\n\n"
@@ -561,7 +562,8 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                         + "transmits coordinates. If you decline, use the manual driving switch.")
                 .setNegativeButton("Not now", null)
                 .setPositiveButton("Allow", (dialog, which) -> requestPermissions(
-                        new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, RC_LOCATION))
+                        new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION}, RC_LOCATION))
                 .show();
     }
 
@@ -956,7 +958,6 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                 selectedNearby.size(), selectedNearby.size()));
     }
 
-    /** Names a room, creates it and invites everybody ticked. */
     /**
      * A room somebody else announced, with a way in.
      *
@@ -1121,7 +1122,6 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                 })
                 .show();
     }
-
 
     /**
      * Phones this one refuses. They stay listed so unblocking never requires remembering a hash:
@@ -1292,22 +1292,6 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                 });
                 actions.addView(ask);
             }
-            if (!controller.myPhotoDigest().isEmpty()) {
-                // No request is outstanding, so this is an offer rather than an answer: the photo is
-                // sent only if the button is pressed, and the peer still has to ask before anything
-                // is shown on their phone.
-                Button send = stackAction(getString(R.string.peer_send_photo), false, false);
-                send.setOnClickListener(view -> {
-                    try {
-                        controller.sendPhotoTo(peerId);
-                    } catch (RuntimeException failure) {
-                        Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                    }
-                    holder[0].dismiss();
-                    updateState();
-                });
-                actions.addView(send);
-            }
         }
 
         if (profile != null && profile.hasPublicKey() && !blocked) {
@@ -1366,11 +1350,6 @@ public final class MainActivity extends android.app.Activity implements MeshCont
             grouped.append(head, start, Math.min(head.length(), start + 4));
         }
         return grouped.toString();
-    }
-
-    /** The first eight characters of an identity hash, which is what fits on a row. */
-    private String shortHash(String identityHash) {
-        return identityHash.length() <= 8 ? identityHash : identityHash.substring(0, 8);
     }
 
     // ---- portraits ----

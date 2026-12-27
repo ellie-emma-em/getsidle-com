@@ -15,8 +15,9 @@ import java.util.Map;
  *       relayed for them. Blocking is local. There is no central list to consult and no one to tell,
  *       which is the only kind of blocking a decentralised system can honestly offer.
  *   <li><b>Hiding</b> — "your messages still arrive, I just do not want to read them in this room".
- *       The message is stored normally and shows in an export with {@code hidden: true}; only the
- *       transcript filters it. Unhiding is instant and loses nothing.
+ *       The message is stored normally and included in the app's backup; only the
+ *       transcript filters it. Hidden authors are recorded separately in that backup. Unhiding is
+ *       instant and loses nothing.
  * </ul>
  *
  * <p>Both are per-phone decisions that never travel on the wire, so neither can be used to infer
@@ -89,7 +90,7 @@ public final class VisibilityRules {
         return blocked.containsKey(member);
     }
 
-    /** Stored and exported, but filtered out of the transcript. */
+    /** Stored and included in a backup, but filtered out of the transcript. */
     public boolean isHidden(Identity member) {
         return hidden.containsKey(member);
     }
@@ -97,10 +98,6 @@ public final class VisibilityRules {
     /** True when a message from this identity belongs in the transcript. */
     public boolean isVisible(Identity member) {
         return !isBlocked(member) && !hidden.containsKey(member);
-    }
-
-    public int blockedCount() {
-        return blocked.size();
     }
 
     public int hiddenCount() {

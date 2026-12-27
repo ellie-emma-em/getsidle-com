@@ -53,16 +53,6 @@ public abstract class RadioTransport implements Radio {
     }
 
     @Override
-    public final Object onTransmit(Object frame) {
-        return radio.onTransmit(frame);
-    }
-
-    @Override
-    public final Object onReceiveDelayMs(Object frame) {
-        return radio.onReceiveDelayMs(frame);
-    }
-
-    @Override
     public final boolean isAvailable() {
         return radio.isAvailable();
     }
@@ -72,8 +62,8 @@ public abstract class RadioTransport implements Radio {
     }
 
     private static void requireDecodedPayload(Object frame) {
-        if (!(frame instanceof Cell) && !(frame instanceof Beacon) && !(frame instanceof Message)) {
-            throw new IllegalArgumentException("Radio payload must be a Cell, Beacon, or Message");
+        if (!(frame instanceof Cell)) {
+            throw new IllegalArgumentException("Radio payload must be a Cell");
         }
     }
 }

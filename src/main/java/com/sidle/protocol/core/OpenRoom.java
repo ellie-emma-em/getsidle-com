@@ -140,10 +140,6 @@ public final class OpenRoom {
             this.atMillis = atMillis;
         }
 
-        public Identity member() {
-            return member;
-        }
-
         public Change change() {
             return change;
         }

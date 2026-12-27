@@ -263,10 +263,6 @@ public final class BleMesh implements MeshRadio {
         Log.i(TAG, "stopped");
     }
 
-    public boolean isRunning() {
-        return running;
-    }
-
     public int relayQueueSize() {
         return relays.size();
     }
@@ -314,16 +310,6 @@ public final class BleMesh implements MeshRadio {
         if (frame instanceof Cell) {
             relays.add((Cell) frame);
         }
-    }
-
-    @Override
-    public Object onTransmit(Object frame) {
-        return Integer.valueOf(1);
-    }
-
-    @Override
-    public Object onReceiveDelayMs(Object frame) {
-        return null;
     }
 
     @Override

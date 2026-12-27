@@ -55,7 +55,7 @@ public final class AffinityGroup {
         return new AffinityGroup(id, cleaned, checked, createdAtMillis);
     }
 
-    public static boolean looksLikeId(String value) {
+    private static boolean looksLikeId(String value) {
         if (value == null || value.length() != ID_HEX) {
             return false;
         }
@@ -95,28 +95,6 @@ public final class AffinityGroup {
 
     public long createdAtMillis() {
         return createdAtMillis;
-    }
-
-    /** A copy with one more member. Adding somebody already there changes nothing rather than throwing. */
-    public AffinityGroup withMember(String identityHash) {
-        LinkedHashSet<String> next = new LinkedHashSet<String>(members);
-        addMember(next, identityHash);
-        return new AffinityGroup(id, name, next, createdAtMillis);
-    }
-
-    public AffinityGroup withoutMember(String identityHash) {
-        LinkedHashSet<String> next = new LinkedHashSet<String>(members);
-        next.remove(identityHash);
-        return new AffinityGroup(id, name, next, createdAtMillis);
-    }
-
-    /** The group as somebody else sees it: this phone is not one of its own friends. */
-    public AffinityGroup without(String identityHash) {
-        return withoutMember(identityHash);
-    }
-
-    public AffinityGroup renamed(String newName) {
-        return new AffinityGroup(id, Profile.cleanName(newName), members, createdAtMillis);
     }
 
     private static void addMember(Set<String> target, String identityHash) {

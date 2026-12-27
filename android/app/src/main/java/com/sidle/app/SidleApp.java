@@ -134,17 +134,6 @@ public final class SidleApp extends Application {
         }
     }
 
-    public static void clearCrashLog(Context context) {
-        if (context == null) {
-            return;
-        }
-        File file = new File(context.getApplicationContext().getFilesDir(), CRASH_FILE);
-        if (file.isFile()) {
-            //noinspection ResultOfMethodCallIgnored
-            file.delete();
-        }
-    }
-
     public static SidleApp get(Context context) {
         return (SidleApp) context.getApplicationContext();
     }

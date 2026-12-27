@@ -13,8 +13,6 @@ public final class InMemoryRadio implements Radio {
             new LinkedHashMap<Identity, List<Cell>>();
     private final List<Object> sentFrames = new ArrayList<Object>();
     private boolean available = true;
-    private Object transmitCost;
-    private Object receiveDelayMs;
 
     @Override
     public synchronized void onReceive(Object frame) {
@@ -32,20 +30,10 @@ public final class InMemoryRadio implements Radio {
 
     @Override
     public synchronized void onSend(Object frame) {
-        if (!(frame instanceof Cell) && !(frame instanceof Beacon) && !(frame instanceof Message)) {
-            throw new IllegalArgumentException("Radio payload must be a Cell, Beacon, or Message");
+        if (!(frame instanceof Cell)) {
+            throw new IllegalArgumentException("Radio payload must be a Cell");
         }
         sentFrames.add(frame);
-    }
-
-    @Override
-    public synchronized Object onTransmit(Object frame) {
-        return transmitCost;
-    }
-
-    @Override
-    public synchronized Object onReceiveDelayMs(Object frame) {
-        return receiveDelayMs;
     }
 
     @Override
@@ -55,14 +43,6 @@ public final class InMemoryRadio implements Radio {
 
     public synchronized void setAvailable(boolean available) {
         this.available = available;
-    }
-
-    public synchronized void setTransmitCost(Object transmitCost) {
-        this.transmitCost = transmitCost;
-    }
-
-    public synchronized void setReceiveDelayMs(Object receiveDelayMs) {
-        this.receiveDelayMs = receiveDelayMs;
     }
 
     public synchronized List<Cell> cellsFor(Identity identity) {
@@ -85,10 +65,5 @@ public final class InMemoryRadio implements Radio {
 
     public synchronized List<Object> sentFrames() {
         return Collections.unmodifiableList(new ArrayList<Object>(sentFrames));
-    }
-
-    public synchronized void clear() {
-        receivedCells.clear();
-        sentFrames.clear();
     }
 }

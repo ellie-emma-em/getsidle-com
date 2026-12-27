@@ -1,59 +1,79 @@
 # Sidle for Android
 
-The installable app around the protocol core in `../src/main/java`. The core stays portable and
-never imports an Android class; everything device-specific is an adapter behind a core seam.
+The installable Android application around the protocol core in `../src/main/java`. The core stays
+portable and never imports Android classes; device capabilities enter through explicit seams.
 
-```
-com.sidle.protocol.core        pure protocol: Cell, MeshGossipProtocol, RoomLine, Envelope, SelfGating…
-com.sidle.protocol.extension   seams: Radio, Battery, Motion, Geolocation
-com.sidle.app                  Android adapters + application
+```text
+com.sidle.protocol.core        values, rules, gossip, queues, photos and persistence models
+com.sidle.protocol.extension   Radio, Battery, Geolocation, Interest, InterestStore and Motion
+com.sidle.app                  BLE, Keystore, Android lifecycle, UI and application coordination
 ```
 
-The protocol sources are compiled straight into the app module through
-`sourceSets.main.java.srcDirs = ["src/main/java", "../../src/main/java"]`, so there is exactly one
-copy of the protocol and no forked code.
+`app/build.gradle` compiles both `app/src/main/java` and `../../src/main/java` into the module.
+There is no forked Android copy of the protocol and no runtime library dependency.
 
 ## Build
 
-Requirements: JDK 17 and the Android SDK with platform + build-tools 36. Gradle comes from the
-wrapper (8.14.9). Point the build at your SDK once, from `android/`:
+Requirements: JDK 17, Android SDK platform/build-tools 36, and the included Gradle 8.14.9 wrapper.
+Point Gradle at a local SDK once from this directory:
 
 ```sh
-echo "sdk.dir=/path/to/Android/sdk" > local.properties   # machine-specific, not committed
+echo "sdk.dir=/path/to/Android/sdk" > local.properties   # machine-specific; git-ignored
 ```
 
 ```sh
 export JAVA_HOME=/path/to/jdk17
-./gradlew assembleDebug      # APK: app/build/outputs/apk/debug/app-debug.apk
-./gradlew assembleRelease    # signed APK (needs signing/keystore.properties)
-./gradlew bundleRelease      # AAB: app/build/outputs/bundle/release/app-release.aab
-./gradlew lintDebug          # lint report: app/build/reports/lint-results-debug.html
+./gradlew assembleDebug      # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease    # release APK; signed only when local signing is configured
+./gradlew bundleRelease      # app/build/outputs/bundle/release/app-release.aab
+./gradlew lintDebug          # app/build/reports/lint-results-debug.html
 ```
 
-Run `../build.sh` first: it takes a few seconds and gates the core the app is compiled against.
+Run `../build.sh` as the core portability and regression gate before packaging the app.
 
 ### Tests
 
 ```sh
-../apptest.sh                 # this module's JVM tests (JUnit 4 + Robolectric), no device needed
-../selftest.sh [serial]       # the on-device cases, against an attached device or emulator
+../build.sh                  # 310 core checks, Java 8 target and portability gates
+../apptest.sh                # 80 app JUnit tests on the JVM
+../selftest.sh [serial]      # seven debug-only cases on an attached Android runtime
 ```
 
-The JVM tests cover the app layer itself: the copy on screen, the store's conversation rules, the
-room-line signatures, notifications, photos, window insets. `IdentityVault` has a package-private
-in-memory constructor for them, so two phones can be stood up without a keystore; the signing,
-agreement and local encryption are the real ones.
+The JVM suite uses JUnit 4.13.2 and Robolectric 4.14.1; both are test-only dependencies. It covers
+application copy and widgets, persistence rules, signatures and receipts, queue bounds, portrait
+consent and transfer, notifications and window insets. `IdentityVault` has a package-private
+in-memory constructor so tests can create independent phones without a real Keystore; the signing,
+ECDH and AES-GCM implementations remain the production ones.
 
-`selftest.sh` builds the debug APK, installs it, starts `SelfTestActivity` and waits for a verdict,
-printing the `SELFTEST` lines. Seven cases need a real Android runtime: a Keystore key signing and
-unwrapping, `BitmapFactory` decoding real JPEGs, the store through its encrypted blob, and two
-`MeshController`s over `LoopbackRadio` publishing a name and answering a photo request. The
-self-test lives in `app/src/debug` with its own manifest and the application id
-`com.sidle.app.debug`, so it installs beside the real app and never ships in a release build.
+The debug self-test defines these seven cases:
+
+1. `keystore-signs-and-unwraps`
+2. `photo-becomes-a-portrait`
+3. `photo-oversize-and-rubbish`
+4. `store-round-trip-per-phone`
+5. `two-phones-name-publish`
+6. `two-phones-photo-waits-for-yes`
+7. `two-phones-join-a-room-without-asking`
+
+They live in `app/src/debug/`, use the application id `com.sidle.app.debug`, and are excluded from
+release builds. The two-phone cases use two controllers and `LoopbackRadio` in one process, not two
+physical radios. These seven cases were **not run** in the verification recorded below.
+
+### Verification for this working tree
+
+- `../build.sh`: **310/310 core checks passed**, including Java 8 compilation and portability gates.
+- `../apptest.sh --offline`: **80/80 app tests passed**.
+- `assembleRelease --offline`: succeeded, including release compilation, `lintVital`, R8, resource
+  shrinking, packaging and the locally configured APK signing step.
+- The release manifest contains no `INTERNET` permission; release output retains the manifest entry
+  points and does not contain the debug self-test or JUnit/Robolectric classes.
+
+No physical-device or emulator case was run during this verification. JVM tests, loopback tests and
+a successful release build are not substitutes for field testing.
 
 ### Signing
 
-`app/build.gradle` reads `signing/keystore.properties` if it exists:
+`app/build.gradle` reads `signing/keystore.properties` when that file exists:
 
 ```properties
 storeFile=signing/sidle-release.jks
@@ -62,59 +82,98 @@ keyAlias=sidle
 keyPassword=…
 ```
 
-`signing/` is git-ignored. Replace the release-candidate key with your own upload key before
-publishing anywhere; without the properties file a release build is unsigned and only the debug
-variant is installable.
+`signing/` is git-ignored and no signing material is tracked. Supply a private key and properties
+file locally to sign release output. Without the properties file, release outputs are unsigned.
+Never commit a keystore, password or signing properties.
 
 ## Platform
 
 | Item | Value |
 | --- | --- |
-| applicationId | `com.sidle.app` (debug: `.debug`) |
-| minSdk | 26 (Android 8.0) — the floor for the P-256 ECDH, foreground-service and notification APIs used |
+| applicationId | `com.sidle.app` (debug: `com.sidle.app.debug`) |
+| minSdk | 26 (Android 8.0) |
 | targetSdk / compileSdk | 36 |
 | version | 1.13.1 (code 27) |
-| dependencies | none (no AndroidX, no Play services, no network libraries) |
-| backup | disabled; `data_extraction_rules` excludes everything from cloud backup and transfer |
-| launcher icon | the site's favicon mark, as an adaptive icon (`mipmap-anydpi/ic_launcher.xml`) |
+| runtime dependencies | none; no AndroidX runtime, Play services or network library |
+| declared test dependencies | JUnit 4.13.2 and Robolectric 4.14.1 |
+| Android backup / transfer | disabled; cloud backup and device transfer exclude app data |
+| user export | separate, user-initiated plain JSON; not encrypted by Sidle |
+| launcher icon | adaptive icon at `mipmap-anydpi/ic_launcher.xml` |
 
-### Permissions and why each exists
+### Permissions
 
-- `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` (API 31+): the mesh itself.
-  `BLUETOOTH`/`BLUETOOTH_ADMIN` are declared with `maxSdkVersion=30` for older devices.
-- `ACCESS_FINE_LOCATION`: on API ≤ 30 the platform requires it for BLE scanning; on API 31+ it is
-  requested only when the user accepts the optional speed-based driving guard. Coordinates are
-  never stored, logged or transmitted — only `Location.getSpeed()` is read.
-- `FOREGROUND_SERVICE` (+ `CONNECTED_DEVICE`, `LOCATION`): `MeshService` keeps discovery alive.
-- `POST_NOTIFICATIONS` (API 33+): ongoing and message notifications.
+- `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` (API 31+): discovery, advertising and
+  GATT connections. `BLUETOOTH` / `BLUETOOTH_ADMIN` have `maxSdkVersion=30` for older devices.
+- `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION`: on API 30 and below, fine location is required
+  for BLE scanning. On API 31+, both are requested together only after the user accepts the optional
+  speed-based driving guard. Approximate-only permission leaves the manual driving switch as the
+  fallback because `MotionMonitor` requires fine location. Only speed is read; coordinates are not
+  stored, logged or transmitted.
+- `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE` and
+  `FOREGROUND_SERVICE_LOCATION`: the discovery/messaging service and its declared service types.
+- `POST_NOTIFICATIONS` (API 33+): ongoing-service and message notifications.
 
-The app does not declare `INTERNET`, so it cannot phone home even by accident.
+The app does not declare `INTERNET`; delivery uses only the local radio.
 
-## Security model in the app layer
+## Security and storage
 
-- `IdentityVault`: a P-256 key pair generated in software, the private key persisted encrypted with
-  a non-exportable AES-256-GCM key in Android Keystore. The public key's SHA-256 is the identity.
-  If the vault cannot be decrypted the app shows a fatal screen rather than silently rotating the
-  identity.
-- `CryptoBox`: a private message is ephemeral P-256 ECDH → HKDF-SHA256 → AES-256-GCM, with an ECDSA
-  sender signature over the envelope header, an 8 KB plaintext cap and a three-day lifetime — the
-  same `FloodPolicy.MAX_AGE_MILLIS` the queue and forwarding use.
-- `RoomLine`: a room line is not encrypted, it is signed — room, message id, author, time and body.
-  Verification needs the author's key, so a line from somebody this phone has never met is carried
-  but not read, and a bad signature from a known author is dropped rather than forwarded.
-- Receipts are signed by whoever confirmed delivery, and a private-chat receipt counts only when
-  the signer is the person the message was addressed to.
-- `LocalStore`: the whole local state (interests, profiles, chat lines, pending envelopes, seen ids)
-  is one JSON blob sealed with the Keystore wrap key. Caps: 2 000 messages, 160 envelopes, 1 200
-  seen ids, 200 profiles, 32 cached portraits / 6 MB. Every stored room names its kind; a missing or
-  unknown kind is refused rather than guessed.
-- Relaying is opaque: envelopes addressed to another identity are stored and forwarded without being
-  decrypted, and a relayed envelope is never re-queued for the identity it belongs to.
+- **Identity:** `IdentityVault` generates a software P-256 key pair. The private identity key is
+  persisted under a non-exportable Android Keystore AES-GCM wrapping key (256-bit, with a 128-bit
+  vendor-compatibility fallback). The SHA-256 hash of the public key is the identity. Failure to
+  decrypt the vault is fatal rather than silently rotating the identity.
+- **Direct messages and portraits:** `CryptoBox` uses ephemeral P-256 ECDH, HKDF-SHA256 and
+  AES-256-GCM, with ECDSA author signatures. Ordinary private plaintext is capped at 8 KB and
+  envelopes expire after three days. **R15 hybrid post-quantum confidentiality is not implemented**;
+  this cryptography is classical and does not protect recorded traffic against a future quantum
+  adversary.
+- **Rooms:** `RoomLine` signs the room, message id, author, time and body but does not encrypt them.
+  Unknown-author lines may be relayed but are not displayed; known-author signature failures are
+  dropped rather than forwarded.
+- **Receipts:** signed by the confirming identity. A direct-message queue is retired only by its
+  recipient's valid receipt; relays cannot invent delivery by signing their own acknowledgement.
+- **Portrait consent:** sending requires a live request for the currently announced digest and
+  explicit owner approval. Receiving requires a matching local request and the sender's announced
+  digest. Completed bytes are hash-checked; unrequested, expired and wrong-digest pieces are refused.
+- **Blocking:** blocks incoming frames before decryption, clears photo requests/transfers and removes
+  direct-room history and queued envelopes involving that peer. Ordinary rooms stay in place;
+  hiding a member in a room is a separate local display filter.
+- **Local state:** `LocalStore` seals its JSON state — chats, profiles, room metadata, queues and the
+  portrait index — with the Keystore wrapping key. Portrait JPEGs are separate app-private,
+  content-addressed files and are not separately encrypted by Sidle. Settings and crash diagnostics
+  also live outside that JSON blob.
 
-## Emulator (headless, software only)
+### Storage bounds
 
-Where there is no `/dev/kvm`, the emulator runs under TCG and has to be told so — `-accel off` alone
-is refused. With `ANDROID_I_WANT_MY_TCG=yes` it boots headless in a few minutes:
+| Data | Bound / policy |
+| --- | --- |
+| Messages | 2,000 |
+| Peer profiles | 200 |
+| Pending envelopes | 160 entries and 512 KiB of encoded data |
+| Pending room broadcasts | 96 entries and 512 KiB of encoded data |
+| Seen envelope ids | 1,200 |
+| Pending acknowledgements | 512; repeated for up to two minutes |
+| Local named groups | 12 |
+| Cached portraits | 32 files and 6,000,000 bytes; least-recently-used eviction |
+
+Envelope and room queues evict oldest entries first when either count or byte budget is exceeded,
+and remove expired entries when scanned for sending. Envelopes carry direct messages and sealed
+profile, membership, photo-request and photo-piece control traffic. Envelopes and room broadcasts
+share a three-day lifetime; reaching a queue bound can discard traffic sooner.
+
+### Backup and restore
+
+Android cloud backup and device-to-device transfer are disabled by the manifest and extraction
+rules. This is separate from the user's explicit **Export backup** action.
+
+That action writes readable JSON containing messages, rooms and peer public keys. It is not encrypted
+by Sidle and must be stored somewhere the user trusts. The private identity key is never exported,
+and transient queued envelopes are omitted. Restore merges profiles, messages and rooms into the
+current store without replacing existing keys or history; it does not import a private identity.
+
+## Headless emulator
+
+Where `/dev/kvm` is unavailable, a software-only emulator can run under TCG. `-accel off` alone is
+refused; `ANDROID_I_WANT_MY_TCG=yes` is also required:
 
 ```sh
 ANDROID_I_WANT_MY_TCG=yes emulator -avd netsim1 -no-window -no-audio -no-boot-anim \
@@ -127,24 +186,13 @@ adb -s emulator-5562 install -r app/build/outputs/apk/debug/app-debug.apk
 ../selftest.sh emulator-5562
 ```
 
-**Two guests cannot share a radio this way.** With `-packet-streamer-endpoint default` the virtual
-controller lives inside the emulator process, so a second guest has no shared controller to join and
-both come up with the same adapter MAC: two isolated worlds, not one mesh. The emulator is how the
-app is smoke-tested and how `selftest.sh` runs, not how two phones are tested.
+**Two guests cannot share a radio this way.** With `-packet-streamer-endpoint default`, each emulator
+owns an isolated virtual controller; a second guest does not join a shared Bluetooth network. This
+setup can exercise Android runtime behavior, but it cannot validate a physical two-phone mesh.
 
-## What is verified here, and what is not
+## What remains unproven
 
-- `../build.sh`: **344 core tests pass**, with the portability gate (no device imports in the core,
-  no core `Frame`, no engine send).
-- `../apptest.sh`: **67 app tests pass** on the JVM.
-- `assembleDebug`, `assembleRelease` (R8 + resource shrinking) and `bundleRelease` succeed, and the
-  release APK verifies with `apksigner` (APK Signature Scheme v2) against the release-candidate
-  certificate.
-- `aapt2 dump badging` confirms the package id, minSdk 26, targetSdk 36, the BLE feature requirement
-  and the permission set above.
-
-There is no second radio here. Two phones discovering each other and completing a GATT sync,
-end-to-end delivery including store-and-forward through a third phone, MTU and reconnect behaviour
-on real stacks, battery cost of the scan cycle, and OEM background-service policy are implemented
-but unproven in the field. Treat a build as a complete, self-consistent implementation that still
-needs a two-phone field test before it is called a shipping product.
+Real two-phone discovery and GATT sync, direct-message delivery on physical devices, third-phone
+store-and-forward, reconnect and MTU behavior across vendor stacks, field battery consumption and
+OEM background-service policy remain unverified. The seven debug-only runtime cases were not run in
+this verification. R15 hybrid post-quantum direct-message confidentiality remains unimplemented.

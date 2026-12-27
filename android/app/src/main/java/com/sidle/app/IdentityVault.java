@@ -8,7 +8,6 @@ import android.util.Base64;
 
 import com.sidle.protocol.core.Identity;
 
-import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -321,9 +320,5 @@ public final class IdentityVault {
         } catch (Exception impossible) {
             throw new IllegalStateException("SHA-256 is required", impossible);
         }
-    }
-
-    public static byte[] utf8(String text) {
-        return text.getBytes(StandardCharsets.UTF_8);
     }
 }

@@ -91,7 +91,7 @@ public final class Cell {
         return 31 * result + Long.valueOf(relayNonce).hashCode();
     }
 
-    /** Canonical wire format consumed by FrameCodec. */
+    /** Readable value representation, also round-tripped by the test codec. */
     @Override
     public String toString() {
         return "Cell(identity=" + identity.identityHash()

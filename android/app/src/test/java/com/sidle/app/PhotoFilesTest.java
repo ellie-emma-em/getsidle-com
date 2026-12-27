@@ -98,8 +98,6 @@ public final class PhotoFilesTest {
         String digest = PhotoMeta.inspect(bytes).digest();
         assertTrue(photos.store(digest, bytes));
         assertArrayEquals(bytes, photos.load(digest));
-        assertEquals(1, photos.storedCount());
-        assertEquals(bytes.length, photos.storedBytes());
         assertEquals(bytes.length, photos.fileFor(digest).length());
     }
 
@@ -108,8 +106,6 @@ public final class PhotoFilesTest {
         PhotoFiles photos = new PhotoFiles(folder);
         String digest = PhotoMeta.inspect(jpeg(8, 8, 256)).digest();
         assertNull(photos.load(digest));
-        assertEquals(0, photos.storedCount());
-        assertEquals(0L, photos.storedBytes());
     }
 
     @Test
@@ -123,7 +119,7 @@ public final class PhotoFilesTest {
         } catch (IllegalArgumentException expected) {
             // A name is a claim about the bytes, and this is where the claim is checked.
         }
-        assertEquals(0, photos.storedCount());
+        assertEquals(0, folder.list().length);
     }
 
     @Test
@@ -166,19 +162,6 @@ public final class PhotoFilesTest {
         assertTrue(photos.delete(digest));
         assertFalse(photos.delete(digest));
         assertNull(photos.load(digest));
-        assertEquals(0, photos.storedCount());
-    }
-
-    @Test
-    public void deletingEverythingLeavesAnEmptyFolder() {
-        PhotoFiles photos = new PhotoFiles(folder);
-        for (int i = 0; i < 3; i++) {
-            byte[] bytes = jpeg(16 + i, 16, 256 + i);
-            assertTrue(photos.store(PhotoMeta.inspect(bytes).digest(), bytes));
-        }
-        assertEquals(3, photos.storedCount());
-        photos.deleteAll();
-        assertEquals(0, photos.storedCount());
-        assertEquals(0L, photos.storedBytes());
+        assertEquals(0, folder.list().length);
     }
 }

@@ -40,8 +40,4 @@ public final class SpeedDetector {
         }
         return speed == 0.0d ? SelfGating.State.IDLE : SelfGating.State.MOVING;
     }
-
-    public double drivingThresholdMps() {
-        return drivingThresholdMps;
-    }
 }

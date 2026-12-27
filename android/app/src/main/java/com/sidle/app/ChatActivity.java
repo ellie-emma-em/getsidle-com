@@ -1,8 +1,6 @@
 package com.sidle.app;
 
 import android.app.AlertDialog;
-import android.content.Intent;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Bundle;
@@ -16,27 +14,23 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.sidle.protocol.core.Identity;
+import com.sidle.protocol.core.GroupChat;
+import com.sidle.protocol.core.MessageRecord;
+import com.sidle.protocol.core.PeerProfile;
+import com.sidle.protocol.core.RoomRecord;
+import com.sidle.protocol.core.RoomRoster;
+import com.sidle.protocol.core.UiText;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import com.sidle.protocol.core.MessageRecord;
-import com.sidle.protocol.core.UiText;
-import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.GroupChat;
-import com.sidle.protocol.core.RoomRecord;
-import com.sidle.protocol.core.RoomRoster;
 
 /**
- * One transcript, in either of the two shapes it takes: an encrypted one-to-one conversation, and
- * the open Nearby room.
+ * One transcript for a direct conversation, Nearby, or a named room.
  *
- * <p>They share a screen because they share everything that matters — sealed messages, a queue,
- * receipts — and differ only in who the audience is. The room adds three things the direct chat
- * has no use for: a live count of who is in range, per-message receipt counts that can be
- * inspected member by member, and the phone's own presence markers written into the transcript,
- * which is why a marker is the one line here that this phone wrote rather than received.
+ * <p>Direct messages are sealed and have a recipient receipt. Room messages are signed, unsealed
+ * broadcasts. Room screens add membership and range information; Nearby also writes local presence
+ * markers into the transcript.
  */
 public final class ChatActivity extends android.app.Activity implements MeshController.Listener {
 
@@ -400,12 +394,8 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
     }
 
     /**
-     * Who is in the room, and what a member may do about it.
-     *
-     * <p>The title opens this because everything here changes what somebody else can read: a rename
-     * changes what the room is called everywhere, an invitation admits a reader, a removal takes one
-     * away, and leaving puts this phone outside for good. Each of those is one tap from the roster
-     * and none of them is on the screen itself.
+     * Shows membership, live range marks, and the actions available to this phone. Depending on the
+     * room, those actions rename it, invite somebody, end a direct chat, hide an author locally, or leave.
      */
     private void showMembers() {
         final RoomRecord room = privateRoom();
@@ -486,8 +476,7 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
     }
 
     /**
-     * One drawing of the roster: members first, with who can be heard right now, then the people who are not
-     * members -- invited and gone -- then the key generation, then the sentence that says what the marks are.
+     * Draws joined members first, then invited and former members, followed by the range-mark legend.
      */
     private void paintRoster(LinearLayout column, RoomRecord room, String self) {
         column.removeAllViews();

@@ -31,10 +31,6 @@ public final class Presence {
         return new Presence(member, false, sinceMillis, silentMillis);
     }
 
-    public Identity member() {
-        return member;
-    }
-
     public boolean isReachable() {
         return reachable;
     }

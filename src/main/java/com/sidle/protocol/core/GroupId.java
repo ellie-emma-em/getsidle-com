@@ -7,8 +7,8 @@ import java.security.NoSuchAlgorithmException;
 /**
  * The immutable identifier of a group conversation.
  *
- * <p>A group's identifier is created once and never changes. Membership, history, routing and the
- * receipts in {@link DeliveryLedger} all key on this value. The human-readable group name is
+ * <p>A group's identifier is created once and never changes. Membership, history, routing and room
+ * frames all key on this value. The human-readable group name is
  * presentation only: any member may change it at any time and nothing in the protocol depends on
  * it, so a rename can never split or merge a group.
  *

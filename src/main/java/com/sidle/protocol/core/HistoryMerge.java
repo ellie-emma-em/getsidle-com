@@ -15,10 +15,7 @@ import java.util.Set;
  * loses something a person cannot get back:
  *
  * <ul>
- *   <li>a line already stored keeps its receipts — the phone that received it is evidence, and a backup
- *       file cannot be allowed to un-deliver a message;</li>
- *   <li>a generation of a room key is only ever added, never replaced, because replacing one with an older
- *       or corrupt copy makes history unreadable;</li>
+ *   <li>a line already delivered on this phone cannot be made queued again by an older backup;</li>
  *   <li>the order of a transcript is decided by the instant, then by the id, so restoring the same file
  *       twice cannot shuffle two lines that share a millisecond;</li>
  *   <li>the cap drops the oldest lines, because a store that grows without bound is a store that eventually
@@ -28,7 +25,7 @@ import java.util.Set;
  * </ul>
  *
  * <p>This lives in the core because it is policy, and policy that is only reviewed is policy that drifts.
- * The caller owns the file, the JSON and the encryption; this class owns the decisions.
+ * The caller owns the file and JSON; this class owns the merge decisions.
  */
 public final class HistoryMerge {
 
@@ -54,9 +51,8 @@ public final class HistoryMerge {
      * The union of two transcripts, keyed by line id.
      *
      * <p>A line the phone already has wins, because its state is the phone's own observation. The one
-     * exception is delivery: if the arriving copy knows the line was delivered and this phone only knows it
-     * was queued, the better evidence is taken. Receipts for individual members are never merged in from
-     * another phone, since they describe envelopes that phone sent, not this one.
+     * exception is delivery: if the arriving copy says the line was delivered and this phone only knows it
+     * was queued, that state is taken. Every other field remains this phone's own.
      */
     public static List<MessageRecord> merge(List<MessageRecord> existing,
             List<MessageRecord> incoming) {
@@ -88,8 +84,7 @@ public final class HistoryMerge {
     }
 
     /**
-     * Keeps this phone's line, unless the arriving copy is the only one that knows it was delivered. The
-     * parts stay this phone's own: they name envelopes it sealed, and another phone's do not.
+     * Keeps this phone's line, upgrading only its delivery state when the arriving copy knows more.
      */
     private static MessageRecord withBetterEvidence(MessageRecord held, MessageRecord arriving) {
         if (MessageRecord.STATE_DELIVERED.equals(held.state())

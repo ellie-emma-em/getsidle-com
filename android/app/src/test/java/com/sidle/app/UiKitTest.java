@@ -30,9 +30,9 @@ import java.util.Date;
  * classes. Robolectric supplies both on the JVM, so {@code ./gradlew testDebugUnitTest} covers them
  * without an emulator — the accepted way to unit-test Android code without a device.
  *
- * <p>These are not decoration. 1.9.0 changed a button from 40 dp to 48 dp because 40 dp was a miss for a
- * thumb, and a row's spoken description because a screen reader read punctuation aloud. Those are the
- * kinds of thing that a JVM test can hold still.
+ * <p>These are not decoration. Tap targets stay at 48 dp, and a row's spoken description avoids
+ * punctuation that a screen reader would read aloud. Those are the kinds of thing that a JVM test
+ * can hold still.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)

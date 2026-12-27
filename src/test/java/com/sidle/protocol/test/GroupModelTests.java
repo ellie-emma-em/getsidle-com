@@ -1,8 +1,5 @@
 package com.sidle.protocol.test;
 
-import com.sidle.protocol.core.ChatExport;
-import com.sidle.protocol.core.DeliveryLedger;
-import com.sidle.protocol.core.EncryptionDomain;
 import com.sidle.protocol.core.GroupChat;
 import com.sidle.protocol.core.GroupId;
 import com.sidle.protocol.core.Identity;
@@ -11,14 +8,12 @@ import com.sidle.protocol.core.Presence;
 import com.sidle.protocol.core.RangeWatch;
 import com.sidle.protocol.core.VisibilityRules;
 
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 /**
  * Group model regressions: identifiers, the two kinds of room, consent and revocation, invite dedupe,
- * the range rule, key rotation, delivery evidence, local block/hide rules and the JSON export.
+ * the range rule, membership, and local block/hide rules.
  */
 public final class GroupModelTests {
     private static final long T0 = 1_700_000_000_000L;
@@ -32,10 +27,7 @@ public final class GroupModelTests {
         privateRoomTests();
         rangeWatchTests();
         inviteLedgerTests();
-        encryptionDomainTests();
-        deliveryLedgerTests();
         visibilityTests();
-        exportTests();
     }
 
     private static Identity who(String seed) {
@@ -388,101 +380,6 @@ public final class GroupModelTests {
                 });
     }
 
-    private static void encryptionDomainTests() {
-        Harness.test("a room of any size is plaintext, and everything person to person is sealed",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Harness.assertEquals(EncryptionDomain.SEALED,
-                                EncryptionDomain.forDirectMessage());
-                        Harness.assertEquals(EncryptionDomain.SEALED,
-                                EncryptionDomain.forRequestedData());
-                        Harness.assertTrue(EncryptionDomain.OPEN.isPlaintext());
-                        Harness.assertFalse(EncryptionDomain.OPEN.requiresSealing());
-                        Harness.assertTrue(EncryptionDomain.SEALED.requiresSealing());
-                    }
-                });
-    }
-
-    private static void deliveryLedgerTests() {
-        Harness.test("a broadcast counts confirmations against the room it was addressed to",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity a = who("a");
-                        Identity b = who("b");
-                        Identity c = who("c");
-                        DeliveryLedger ledger = DeliveryLedger.empty()
-                                .track("msg-1", Arrays.asList(a, b, c));
-                        Harness.assertEquals(3, ledger.expectedCount("msg-1"));
-                        ledger = ledger.withReceipt("msg-1", a, T0).withReceipt("msg-1", c, T0 + 5L);
-                        Harness.assertEquals(2, ledger.receivedCount("msg-1"));
-                        Harness.assertEquals("2 of 3", ledger.counter("msg-1"));
-                        Harness.assertEquals(Collections.singletonList(b), ledger.awaiting("msg-1"));
-                        Harness.assertFalse(ledger.isFullyReceived("msg-1"));
-                        Harness.assertEquals(Arrays.asList(a, c), ledger.receivers("msg-1"));
-                    }
-                });
-        Harness.test("the counter reaches fully received and the sheet lists who confirmed",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity b = who("b");
-                        DeliveryLedger ledger = DeliveryLedger.empty()
-                                .track("m", Collections.singletonList(b))
-                                .withReceipt("m", b, T0);
-                        Harness.assertTrue(ledger.isFullyReceived("m"));
-                        Harness.assertEquals("1 of 1", ledger.counter("m"));
-                        Harness.assertTrue(ledger.awaiting("m").isEmpty());
-                    }
-                });
-        Harness.test("repeated receipts are idempotent and the first instant wins",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity b = who("b");
-                        DeliveryLedger ledger = DeliveryLedger.empty()
-                                .track("m", Collections.singletonList(b))
-                                .withReceipt("m", b, T0)
-                                .withReceipt("m", b, T0 + 60_000L);
-                        Harness.assertEquals(1, ledger.receivedCount("m"));
-                        Harness.assertEquals(Collections.singletonList(b), ledger.receivers("m"));
-                    }
-                });
-        Harness.test("a receipt from outside the audience is ignored, not invented into the count",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity b = who("b");
-                        DeliveryLedger ledger = DeliveryLedger.empty()
-                                .track("m", Collections.singletonList(b))
-                                .withReceipt("m", who("stranger"), T0);
-                        Harness.assertEquals(0, ledger.receivedCount("m"));
-                    }
-                });
-        Harness.test("a member who joins later widens the audience without losing receipts",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity b = who("b");
-                        Identity late = who("late");
-                        DeliveryLedger ledger = DeliveryLedger.empty()
-                                .track("m", Collections.singletonList(b))
-                                .withReceipt("m", b, T0)
-                                .withExpected("m", Arrays.asList(b, late));
-                        Harness.assertEquals(2, ledger.expectedCount("m"));
-                        Harness.assertEquals(1, ledger.receivedCount("m"));
-                        Harness.assertEquals(Collections.singletonList(late), ledger.awaiting("m"));
-                    }
-                });
-        Harness.test("a direct message has exactly one recipient and reports when they had it",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity peer = who("peer");
-                        DeliveryLedger ledger = DeliveryLedger.empty()
-                                .track("dm-1", Collections.singletonList(peer));
-                        Harness.assertEquals("0 of 1", ledger.counter("dm-1"));
-                        Harness.assertTrue(ledger.withReceipt("dm-1", peer, T0)
-                                .isFullyReceived("dm-1"));
-                        Harness.assertEquals(0, ledger.forget("dm-1").expectedCount("dm-1"));
-                    }
-                });
-    }
-
     private static void visibilityTests() {
         Harness.test("blocking refuses an identity outright and outranks a local hide",
                 new Harness.CheckedRunnable() {
@@ -521,65 +418,6 @@ public final class GroupModelTests {
                                 .equals(VisibilityRules.none().withBlocked(who("b"))));
                     }
                 });
-    }
-
-    private static void exportTests() {
-        Harness.test("hidden messages are exported by default, marked hidden",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        String json = ChatExport.toJson(Collections.singletonList(sampleChat()),
-                                true);
-                        Harness.assertTrue(json.contains("\"hidden\": true"));
-                        Harness.assertTrue(json.contains("\"hidden\": false"));
-                        Harness.assertFalse(json.contains("\"sealed\""));
-                        Harness.assertTrue(json.contains(
-                                "\"id\": \"0123456789abcdef0123456789abcdef\""));
-                    }
-                });
-        Harness.test("the caller may leave hidden messages out without losing the chat",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        String json = ChatExport.toJson(Collections.singletonList(sampleChat()),
-                                false);
-                        Harness.assertFalse(json.contains("\"hidden\": true"));
-                        Harness.assertTrue(json.contains("visible line"));
-                        Harness.assertTrue(json.contains("\"title\": \"Trail crew\""));
-                    }
-                });
-        Harness.test("the export escapes what JSON requires and keeps bodies intact",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        ChatExport.Message message = new ChatExport.Message("m1",
-                                who("a").identityHash(), T0,
-                                "quote \" backslash \\ newline \n tab \t", false, "delivered");
-                        String json = ChatExport.toJson(Collections.singletonList(
-                                new ChatExport.Chat("g1", "private", "Room",
-                                        Collections.singletonList(message))), true);
-                        Harness.assertTrue(json.contains(
-                                "quote \\\" backslash \\\\ newline \\n tab \\t"));
-                        Harness.assertTrue(json.contains("\"state\": \"delivered\""));
-                    }
-                });
-    }
-
-    private static ChatExport.Chat sampleChat() {
-        List<ChatExport.Message> messages = new ArrayList<ChatExport.Message>();
-        messages.add(new ChatExport.Message("m1", who("a").identityHash(), T0, "visible line",
-                false, "delivered"));
-        messages.add(new ChatExport.Message("m2", who("b").identityHash(), T0 + 10L, "hidden line",
-                true, "received"));
-        return new ChatExport.Chat(GroupId.of("0123456789abcdef0123456789abcdef").value(),
-                "private", "Trail crew", messages);
-    }
-
-    private static Identity lowestHash(Identity... candidates) {
-        Identity chosen = candidates[0];
-        for (Identity candidate : candidates) {
-            if (candidate.identityHash().compareTo(chosen.identityHash()) < 0) {
-                chosen = candidate;
-            }
-        }
-        return chosen;
     }
 
     private static void expectIllegalArgument(Runnable body) {

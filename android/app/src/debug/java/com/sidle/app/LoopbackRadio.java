@@ -76,16 +76,6 @@ final class LoopbackRadio implements MeshRadio {
     }
 
     @Override
-    public Object onTransmit(Object frame) {
-        return Integer.valueOf(1);
-    }
-
-    @Override
-    public Object onReceiveDelayMs(Object frame) {
-        return null;
-    }
-
-    @Override
     public boolean isAvailable() {
         return running;
     }
