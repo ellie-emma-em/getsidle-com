@@ -109,6 +109,9 @@ src/test/java/com/sidle/protocol/test/
 
 ## Load-bearing boundaries
 
+Message-passing requirements are stated once, in [ARCHITECTURE.md](ARCHITECTURE.md), and
+the code, the app and the site must agree with them.
+
 ### Radio
 
 ```java
