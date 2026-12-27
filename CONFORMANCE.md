@@ -1,34 +1,14 @@
-# Conformance: requirements, defects and what proves them
+# Conformance: defects, tests and what proves what
 
-`ARCHITECTURE.md` describes how Sidle is built. This document holds the precise record: what each
-requirement means, where the previously documented defects stand, and which test covers what. It is a
-sub-document, so it can be more granular than the architecture it supports.
+`ARCHITECTURE.md` is the source of truth: its §2 holds the twenty hard requirements and where each one
+is enforced. This sub-document is the more granular record — which defects were found and closed, what
+each suite covers line by line, and what only a handset can show. It restates no requirement, so the
+two documents cannot drift.
 
-## Requirements
+The historical ids `R1`–`R16` now map onto §2 as: R1→H1, R2→H2, R3→H3, R4→H4, R5→H5, R6→H6, R7→H7,
+R8→H8, R9→H9, R10→H10, R11→H11, R12→H12, R13→H13, R14→H14, R15→H15, R16→H16.
 
-Ids are kept so older discussions still refer to something. Each row states the requirement in plain
-terms and how the current code meets it.
-
-| Id | Requirement | Status |
-| --- | --- | --- |
-| **R1** | Every message is signed by its author, and the signature is checked before the message is stored or shown. | Met. Forgeries from a known author are refused and not forwarded; traffic from an unknown author is neither read nor carried, and an unverified envelope is never stored. |
-| **R2** | A phone's identity is the hash of its public key; another value cannot claim it. A new key pair is a new phone, not a rotated one. | Met. No rotation protocol exists. |
-| **R3** | A room message is one logical message for the room, not one copy per member. | Met. |
-| **R4** | Open and named rooms are readable by anyone who can hear them, at any size. | Met, by design. |
-| **R5** | Direct messages, private-chat messages and approved portrait transfers are confidential to the two participants, with authenticated sender and recipient. | Met. Every person-to-person payload is sealed in a hybrid envelope; membership gates reading and acknowledging. |
-| **R6** | A phone that hears traffic for somebody else forwards it, within the stated limits. | Met. Limits are hops, age, duplicates, blocking, driving, radio availability and queue capacity. |
-| **R7** | Every send has a unique id, and a phone forwards a given id at most once while it remembers it. | Met, bounded: the remembered-id set is finite, so this is not global exactly-once for ever. |
-| **R8** | A message travels at most three forwards, counted in the frame. | Met. Zero-hop traffic is still readable by a final reader but never retained or re-offered. |
-| **R9** | Traffic expires by age, and clocks that disagree are bounded. | Met. Three days, five minutes of tolerated skew, overflow-safe comparisons, applied on every path. |
-| **R10** | Sending does not require the recipient to be present; queues are bounded and delivery is not guaranteed. | Met. |
-| **R11** | Range means reachable through the mesh, not physically close. | Met. Discovery, presence and message readiness agree on that meaning. |
-| **R12** | A recipient confirms delivery with a signed receipt, which never proves more than it says. | Met. A receipt answers for the bytes accepted under an id; direct receipts come from the addressed phone; room receipts require membership, or reachability in the rosterless open room. |
-| **R13** | Blocking drops a person's incoming messages and ends the conversation with them. | Met, scoped: local, unannounced, and not a claim about what others hold. |
-| **R14** | An invitation to a public room is a notification, not permission. | Met. |
-| **R15** | Direct-message confidentiality should survive a future quantum adversary. | Met as specified: hybrid P-256 + ML-KEM-768 confidentiality. Authenticity stays classical, and this is not a claim that the whole protocol is post-quantum. |
-| **R16** | Delivery does not depend on a server. | Met. No account, no network permission, Bluetooth only. |
-
-## Defects that were found and closed
+## Defects found and closed
 
 Each was documented, then fixed, and each is now held by a test. A closed row is history, not a
 schedule.
@@ -42,6 +22,9 @@ schedule.
 | **G-05** | Relayed discovery, profile recency, presence and message readiness told different stories. | Reachability, keyed readiness and profile recency are separate facts with one meaning each, and a replayed observation cannot refresh presence. |
 | **G-06** | A room receipt could retire a broadcast without proving room membership. | Room receipts require membership, or reachability in the open room, which has no roster. |
 | **G-07** | Discovery, replay, presence and relay bookkeeping could grow without limit. | Every collection has a documented bound and an eviction rule; relay and presence tables fail closed when full. |
+| **G-08** | A receipt could be earned by an id alone, so a sender could re-sign its own id over different bytes and still be told the message arrived. | A receipt answers for the digest of the accepted envelope; an id inherited from a build that recorded only ids stays unbound and earns nothing; a repeated offer renews the two-minute life instead of restarting it. |
+| **G-09** | A membership frame was acknowledged before it was applied, so a refused invitation or a stranger's join earned a receipt. | A frame is acknowledged only after the controller applies it. A refused frame earns no receipt and is judged again if it is offered again. |
+| **G-10** | Owed receipts died with the process, so a sender kept re-offering traffic that had already arrived. | Owed receipts survive a restart, live two minutes, and are excluded from export. |
 
 ## What the core suite covers
 

@@ -144,8 +144,8 @@ The app does not declare `INTERNET`; delivery uses only the local radio.
   ML-KEM public key and 1,088-byte encapsulation ciphertext make minimal envelopes roughly 2 KiB on
   the wire. Historical v1 envelopes remain readable, but new sends fail closed when no authenticated
   hybrid capability is available. Private plaintext is capped at 8 KiB before encoding, and
-  envelopes expire after three days. **R15 hybrid confidentiality is implemented for new v2
-  direct/private bodies.** Signatures, capabilities and receipts remain classical ECDSA; static KEM
+  envelopes expire after three days. **H15 (R15) hybrid confidentiality is implemented
+  for new v2 direct/private bodies.** Signatures, capabilities and receipts remain classical ECDSA; static KEM
   keys provide no forward secrecy or post-compromise security, and historical plaintext/v1 traffic
   is not retroactively protected.
 - **Rooms:** `RoomLine` signs the room, message id, author, time and body but does not encrypt open
