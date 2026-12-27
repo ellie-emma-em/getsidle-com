@@ -97,7 +97,12 @@ or declined, joined, left, removed. Membership is the gate on everything:
   silently downgraded.
 - An incoming body is shown, stored or acknowledged only if the sender is a member of that room
   *now*; a delayed copy cannot resurrect a transcript or a receipt after either person has left.
-- Queued bodies addressed to a room are purged when this phone leaves or is removed from it.
+- Queued bodies addressed to a room are purged when this phone leaves or is removed from it, and
+  the transcript stops claiming they are still on their way: a line with no copy left to offer and
+  no receipt behind it reads "not confirmed", which is the truth, rather than "sent".
+- A private chat has two seats and one lifetime. Once either person leaves or is removed, that id is
+  finished: a delayed invitation or an acceptance that overtook its invitation cannot reopen it, and
+  an acceptance is only recorded after the message carrying it has a durable copy to retry with.
 - A private room is never advertised in the room list, because it is not something to walk into.
 - A plaintext room line whose room id happens to match a local private chat is refused outright.
   That is the door the old defect came through, and it is now bolted.
@@ -136,6 +141,24 @@ a room receipt is never a claim that everybody in the room received it.
 
 Receipts repeat while the message repeats, so a lost acknowledgement heals itself on the next
 opportunity instead of leaving a queue entry to expire.
+
+Three details keep that sentence honest. A receipt answers for bytes, not merely for an id: the
+sender chooses the id, so a handled id is stored with a digest of the whole signed envelope accepted
+under it, and a repeat earns a receipt only when those bytes match. The same id over different
+ciphertext is a duplicate that earns nothing, and an id carried over from a build that recorded only
+ids stays unbound and earns nothing either. A suppressed repeat costs one retransmission, while a
+false receipt tells a sender that words nobody opened were delivered.
+
+A membership control is answered for only once the controller has applied it. Storage hands the
+frame over without recording anything, and the controller calls back when it accepts it, so an
+invitation to somebody else's chat or a join from a stranger earns no receipt and is judged afresh
+if it is offered again. That is what lets a join which overtook the invitation it depends on still
+take effect, and it is why a refused frame leaves no receipt behind.
+
+An owed receipt survives the app being closed and expires two minutes after it was last renewed;
+the sender re-offering the accepted bytes is what renews it. Receipts and their bindings are left out
+of a backup, because they are transient traffic and a different phone restoring the file would be
+answering questions it never asked.
 
 ## 7. Discovery and presence
 
@@ -218,17 +241,19 @@ validation work, not properties established by the JVM suite.
 
 There are three layers, and each is honest about its reach.
 
-**The core suite** (`./build.sh`) compiles the portable core with a plain JDK and runs 340 checks:
+**The core suite** (`./build.sh`) compiles the portable core with a plain JDK and runs 342 checks:
 identity and signatures, envelope parsing and tampering, forwarding policy including clock and
 overflow edges, room membership, transcripts, bounds, mesh simulation. It also runs the portability
 gates described in section 1.
 
-**The app suite** (`./apptest.sh`) runs 110 JUnit tests on the JVM under Robolectric, with real
+**The app suite** (`./apptest.sh`) runs 122 JUnit tests on the JVM under Robolectric, with real
 Android classes but no phone: the vault and its encrypted state, hybrid sealing, private-chat
-membership and legacy-queue dropping, receipts, reachability, photo consent and files, copy, and five
-two-phone scenarios — a name crossing and being acknowledged, a portrait waiting for consent, a room
-being announced and joined, a name and a photo published in the same instant, and a private chat
-whose words are proved not to appear in any emitted frame.
+membership and legacy-queue dropping, receipts and the bytes they answer for, reachability, photo
+consent and files, copy, and eight two-phone scenarios — a name crossing and being acknowledged, a
+portrait waiting for consent, a room being announced and joined, a name and a photo published in the
+same instant, a private chat whose words are proved not to appear in any emitted frame, a removal
+reaching the person removed, a join assertion that cannot stand in for the invitee's acceptance, and
+an acceptance that is refused when it cannot be queued.
 
 **The device smoke test** (`./selftest.sh`) runs seven scenarios on a handset over adb: the real
 Keystore signing and unwrapping, the camera-to-portrait path and its size and format refusals, a

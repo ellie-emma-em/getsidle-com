@@ -47,6 +47,11 @@ fixing it. It is fixed now.
 - Membership decides who may send, read or acknowledge. An invitation that has not been accepted,
   and a member who has left or been removed, can do none of the three. Leaving purges queued bodies
   that were waiting to be sent.
+- A private chat has two seats and one lifetime. Once either person leaves or is removed, that chat
+  is finished, so a delayed invitation or acceptance cannot reopen it.
+- A receipt answers for a message this phone actually opened, not merely for an identifier it saw,
+  and it keeps being repeated until the sender stops asking. A message whose queued copy was dropped
+  or purged says "not confirmed" instead, because this phone no longer knows whether it arrived.
 - There is no weaker fallback. If the other phone has not supplied an authenticated ML-KEM
   capability, sending fails and says so; it never quietly falls back to plaintext or v1.
 - Legacy private `B|` plaintext and classical pending queue entries are dropped during upgrade, so a
@@ -155,7 +160,7 @@ of hardware and of Android itself. Those live in an optional on-device smoke scr
 The protocol flows from that script also have JVM/loopback coverage, but those tests do not
 reproduce a real Android Keystore, camera, JPEG decoder or physical BLE radio.
 
-The recorded verification for this revision is **340/340 core checks**, **110/110 app tests**, and a
+The recorded verification for this revision is **342/342 core checks**, **122/122 app tests**, and a
 successful clean offline minified release build. No physical device or emulator was attached, so the
 on-device checks were not run.
 

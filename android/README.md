@@ -36,8 +36,8 @@ Run `../build.sh` as the core portability and regression gate before packaging t
 
 ```sh
 ../verify.sh                 # everything below that needs no handset, in one command
-../build.sh                  # 340 core checks, Java 8 target and portability gates
-../apptest.sh --offline      # 110 app tests on the JVM under Robolectric
+../build.sh                  # 342 core checks, Java 8 target and portability gates
+../apptest.sh --offline      # 122 app tests on the JVM under Robolectric
 ../selftest.sh [serial]      # seven debug-only cases on an attached Android runtime
 ```
 
@@ -48,11 +48,13 @@ bounds, portrait consent and transfer, notifications and window insets. `Identit
 package-private in-memory constructor so tests can create independent phones without a real
 Keystore; the signing, ECDH, ML-KEM and AES-GCM implementations remain the production ones.
 
-Five of the tests are whole flows between two phones: an inner `Phones` harness builds two
+Eight of the tests are whole flows between two phones: an inner `Phones` harness builds two
 controllers, two stores and a loopback radio in one process. A name crosses and is acknowledged, a
 portrait waits for the owner's consent, a room is announced and joined, a photo published in the same
-instant as a name still arrives, and a private chat is proved not to put its words on the wire. These
-are the build-time counterparts of the two-phone device cases below.
+instant as a name still arrives, a private chat is proved not to put its words on the wire, a removal
+reaches the person removed, a join assertion cannot stand in for the invitee's acceptance, and an
+acceptance that cannot be queued refuses instead of pretending. These are the build-time counterparts
+of the two-phone device cases below.
 
 The debug self-test defines these seven cases:
 
@@ -72,9 +74,9 @@ JPEG decoder, the real BLE stack — and each flow they exercise also runs at bu
 
 ### Verification for this working tree
 
-- `../verify.sh`: **PASS** — 340/340 core checks, 110/110 app tests, and a clean offline release build.
-- `../build.sh`: **340/340 core checks passed**, including Java 8 compilation and portability gates.
-- `../apptest.sh --offline`: **110/110 app tests passed**.
+- `../verify.sh`: **PASS** — 342/342 core checks, 122/122 app tests, and a clean offline release build.
+- `../build.sh`: **342/342 core checks passed**, including Java 8 compilation and portability gates.
+- `../apptest.sh --offline`: **122/122 app tests passed**.
 - `assembleRelease --offline`: succeeded, including release compilation, `lintVital`, R8, resource
   shrinking, packaging and the locally configured APK signing step.
 - The release manifest contains no `INTERNET` permission; release output retains the manifest entry
