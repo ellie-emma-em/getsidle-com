@@ -2,9 +2,9 @@
 # The app's own unit tests, on the JVM, with no emulator and no phone.
 #
 # The core is tested by ./build.sh with a plain JDK and nothing else. This is the other half: code that
-# needs a real Context and real widget classes, run under JUnit 4 and Robolectric. The two-phone flows
-# still need ./selftest.sh, because the keystore that holds an identity is not something a JVM can
-# pretend to have.
+# needs a real Context and real widget classes, run under JUnit 4 and Robolectric. Two phones are
+# stood up with in-memory identities for these; the cases that need a real Keystore key or a real JPEG
+# decoder still belong to ./selftest.sh on a device.
 set -e
 
 export JAVA_HOME="${JAVA_HOME:-$HOME/.local/jdk}"

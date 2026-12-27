@@ -51,7 +51,7 @@ public final class LocalStore {
     private static final String BLOB = "state.blob";
     private static final int MAX_ENVELOPES = 160;
     private static final int MAX_SEEN = 1200;
-    private static final long ENVELOPE_LIFETIME_MILLIS = 7L * 24L * 60L * 60L * 1000L;
+    private static final long ENVELOPE_LIFETIME_MILLIS = FloodPolicy.MAX_AGE_MILLIS;
     /** How long an acknowledgement keeps being repeated, in case the first exchange failed. */
     private static final long ACK_LIFETIME_MILLIS = 120_000L;
     private static final int MAX_PENDING_ACKS = 512;
@@ -307,35 +307,6 @@ public final class LocalStore {
         return null;
     }
 
-    /**
-     * Confirms that a message this node sent has reached its recipient, which stops the envelope
-     * from being offered on every later exchange.
-     *
-     * @return true when this call changed the stored state
-     */
-    public synchronized boolean markDelivered(String messageIdHex) {
-        if (messageIdHex == null || messageIdHex.isEmpty()) {
-            return false;
-        }
-        boolean removed = envelopes.remove(messageIdHex) != null;
-        boolean marked = false;
-        for (int i = messages.size() - 1; i >= 0; i--) {
-            MessageRecord message = messages.get(i);
-            if (message.id().equals(messageIdHex)
-                    && MessageRecord.STATE_QUEUED.equals(message.state())) {
-                messages.set(i, new MessageRecord(message.id(), message.peerId(),
-                        message.direction(), message.text(), message.createdAtMillis(),
-                        MessageRecord.STATE_DELIVERED));
-                marked = true;
-                break;
-            }
-        }
-        if (removed || marked) {
-            save();
-        }
-        return removed || marked;
-    }
-
     /** Receipt frames still worth repeating, oldest first. Expired ones are dropped. */
     public synchronized List<String> takeAcknowledgements(long nowMillis, int maximum) {
         ArrayList<String> result = new ArrayList<String>();
@@ -505,9 +476,10 @@ public final class LocalStore {
      * Handles a room line heard from anybody.
      *
      * <p>The order below is the whole rule: a blocked author is silence, a line already seen is a
-     * repeat, an author whose key this phone does not hold cannot be checked and is therefore not
-     * believed, and a line whose signature does not match its words is refused outright — not
-     * stored, not shown, not passed on. Only then does it matter whether this phone is in the room:
+     * repeat, and a line whose signature does not match its words is refused outright — not stored,
+     * not shown, not passed on. Carrying never waits on reading: a line this phone cannot check,
+     * because it holds no key for the author, is still forwarded, because forwarding duty is not
+     * membership and not acquaintance. Only then does it matter whether this phone is in the room:
      * a member keeps the words, anybody else just carries them.
      */
     public synchronized Received receiveRoomLine(RoomLine line, long nowMillis) {
@@ -520,19 +492,25 @@ public final class LocalStore {
             return Received.duplicate(author);
         }
         PeerProfile profile = profiles.get(author);
-        if (profile == null || !profile.hasPublicKey()) {
-            return Received.stranger(author);
-        }
-        if (!CryptoBox.verify(line.signedBytes(), line.signature(), profile.publicKey())) {
+        boolean knownAuthor = profile != null && profile.hasPublicKey();
+        if (knownAuthor
+                && !CryptoBox.verify(line.signedBytes(), line.signature(), profile.publicKey())) {
+            // A key is held and the signature does not fit it: that is a forgery, and a forgery is
+            // amplified by nobody.
             return Received.forged(author);
         }
         markSeen(id);
-        // A line that checks out is worth carrying: one hop off its count, offered after a delay
-        // derived from its id so a crowd does not all transmit in the same instant. This happens
-        // whether or not this phone is in the room, because carrying is not reading.
+        // Worth carrying whether or not the words can be read here: one hop off its count, offered
+        // after a delay derived from its id so a crowd does not all transmit in the same instant.
+        // An author this phone has never met is carried unread, which is what lets a line cross a
+        // gap between two phones that have nobody in common.
         if (FloodPolicy.shouldForward(false, line.ttl(), line.createdMillis(), nowMillis)) {
             holdBroadcast(line.withTtl(FloodPolicy.nextTtl(line.ttl())),
                     nowMillis + FloodPolicy.jitterMillis(id));
+        }
+        if (!knownAuthor) {
+            save();
+            return Received.stranger(author);
         }
         if (!rooms.containsKey(line.room().value())
                 && !OpenRoom.id().value().equals(line.room().value())) {
@@ -903,6 +881,68 @@ public final class LocalStore {
         messages.clear();
         messages.addAll(remaining);
         save();
+    }
+
+    /**
+     * Ends the direct-message conversation with one phone, which is what blocking them means: the
+     * private chat and its transcript go, and anything of theirs still waiting in the queue goes
+     * with it. Rooms are untouched — blocking a person is not leaving a channel, and a room they
+     * also speak in keeps its other authors.
+     *
+     * @return true when anything was removed
+     */
+    public synchronized boolean endDirectChatWith(String peerId) {
+        if (peerId == null || peerId.isEmpty()) {
+            return false;
+        }
+        boolean changed = false;
+        ArrayList<MessageRecord> remaining = new ArrayList<MessageRecord>();
+        for (MessageRecord message : messages) {
+            if (!message.inRoom() && peerId.equals(message.peerId())) {
+                changed = true;
+                continue;
+            }
+            remaining.add(message);
+        }
+        messages.clear();
+        messages.addAll(remaining);
+        for (RoomRecord record : new ArrayList<RoomRecord>(rooms.values())) {
+            // An unanswered invitation is not a conversation yet, but it is still a private chat
+            // with this person, and it must not survive the block either.
+            if (record.chat().isDirect() && (record.joinedIds().contains(peerId)
+                    || record.invitedIds().contains(peerId))) {
+                rooms.remove(record.id());
+                changed = true;
+                ArrayList<MessageRecord> kept = new ArrayList<MessageRecord>();
+                for (MessageRecord message : messages) {
+                    if (!message.inRoom() || !record.id().equals(message.roomId())) {
+                        kept.add(message);
+                    }
+                }
+                messages.clear();
+                messages.addAll(kept);
+            }
+        }
+        ArrayList<String> drop = new ArrayList<String>();
+        for (Map.Entry<String, String> entry : envelopes.entrySet()) {
+            Envelope envelope;
+            try {
+                envelope = Envelope.fromWire(wireOf(entry.getValue()));
+            } catch (RuntimeException unreadable) {
+                continue;
+            }
+            if (peerId.equals(envelope.senderIdHex()) || peerId.equals(envelope.recipientIdHex())) {
+                drop.add(entry.getKey());
+            }
+        }
+        for (String id : drop) {
+            envelopes.remove(id);
+            changed = true;
+        }
+        if (changed) {
+            save();
+        }
+        return changed;
     }
 
     /** Removes this phone's copy of one room transcript. Other members keep theirs. */
@@ -1478,10 +1518,10 @@ public final class LocalStore {
         if (members.isEmpty()) {
             return null;
         }
-        // Blobs written before the two kinds were told apart carry no kind at all; the core restores
-        // those as private chats and turns any that hold three or more joined people into rooms.
+        // The kind is stored, never inferred: a room of two is a room, and a private chat is the
+        // only sealed conversation there is.
         return RoomRecord.restore(item.getString("id"), item.optString("name", "Room"),
-                item.optString("kind", GroupChat.Kind.PRIVATE.name()),
+                item.getString("kind"),
                 item.optLong("at"), item.optLong("named", item.optLong("at")),
                 item.optString("by", ""), members);
     }

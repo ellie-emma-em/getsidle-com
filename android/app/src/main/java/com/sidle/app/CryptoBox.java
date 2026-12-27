@@ -19,6 +19,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import com.sidle.protocol.core.Envelope;
+import com.sidle.protocol.core.FloodPolicy;
 
 /**
  * P-256 ECDH + HKDF-SHA256 + AES-256-GCM + ECDSA message envelope implementation.
@@ -27,7 +28,8 @@ import com.sidle.protocol.core.Envelope;
  */
 public final class CryptoBox {
     private static final int MAX_TEXT_BYTES = 8 * 1024;
-    private static final long MAX_LIFETIME_MILLIS = 7L * 24L * 60L * 60L * 1000L;
+    // One lifetime for a message: how long it may be forwarded is how long it may be held.
+    private static final long MAX_LIFETIME_MILLIS = FloodPolicy.MAX_AGE_MILLIS;
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final byte[] INFO =
             "Sidle message key v1".getBytes(StandardCharsets.US_ASCII);
