@@ -56,8 +56,8 @@ flowchart TD
 
 **I3 · A private message also carries its author's public key.**
 
-**I4 · A public message carries no key**, and is read only from authors whose key this phone already
-holds.
+**I4 · A public message carries no key**, and is read only from an author whose public key this phone
+holds; its id follows from that key. An author it holds no key for is dropped.
 
 **I5 · Verification precedes storage, display, acknowledgement and relay:** form and size, author's key,
 signature, addressee.
