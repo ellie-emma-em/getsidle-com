@@ -1,12 +1,10 @@
 # Sidle architecture
 
-Sidle passes messages between nearby phones. Phones reach each other directly over Bluetooth and Wi-Fi, and carry messages for each other when they cannot reach each other directly. There is no server, no account and no directory to look anyone up in.
+Sidle is a messaging system for nearby phones. Devices communicate directly over Bluetooth and Wi-Fi and forward messages for each other. There is no server, no account system and no directory service.
 
-Every decision below follows from that physical fact: something either happens between two phones that are close, or one phone passes on what another phone wrote. This document fixes what exists, how the software is split, what the design promises, how an arriving message is handled, and how a private conversation begins and continues. Exact formats, sizes and timings belong to the protocol, cryptography and storage documents, which never contradict this one.
+Message formats, key sizes, intervals and cryptographic primitives are specified in the protocol, cryptography and storage documents.
 
-## 1. What exists
-
-Three kinds of thing exist, and they are kept apart because each is named, held and lost in its own way: the objects the protocol names, the key material those objects rest on, and the local records a phone keeps about people.
+## 1. Data model
 
 ### 1.1 Objects
 
@@ -21,16 +19,14 @@ erDiagram
     CARRIER ||--o| PRIVATE_MESSAGE : carries
 ```
 
-| Object | What it is | How it is known |
+| Object | Definition | Identifier |
 | --- | --- | --- |
-| Person | one phone running Sidle, so a person with two phones is two People | by a hash of its signing key, which is the only identity it exposes |
-| Room | the one conversation every phone shares | by a fixed identity every phone agrees on |
-| Private chat | a conversation of exactly two people | by the two people in it, and by nothing else |
-| Public message | a signed message anyone may read | by an id its author chooses |
-| Private message | a signed message only its addressee may read | by an id its author chooses |
-| Carrier | one message in transit | by the message it carries |
-
-A message names its author and the time it was signed. A private message also names its addressee and carries its author's public key, so a first message can arrive through a phone the addressee has never met. A carrier adds only forwarding fields, and none of them is signed.
+| Person | An installation of Sidle on one phone. | A hash of its signing key. |
+| Room | The single public conversation shared by all phones. | A fixed identifier common to every phone. |
+| Private chat | A conversation between exactly two People. | The two participants. |
+| Public message | A signed message readable by any phone. | An identifier chosen by its author. |
+| Private message | A signed message readable only by its addressee. | An identifier chosen by its author. |
+| Carrier | A message in transit. | The message it carries. |
 
 | From | Relation | To | Cardinality |
 | --- | --- | --- | --- |
@@ -41,40 +37,39 @@ A message names its author and the time it was signed. A private message also na
 | Private chat | contains | Private message | 1 to n |
 | Carrier | carries | Public or private message | 1 to 1 |
 
-The Room has no roster. Who is present is whoever has a fresh public message, so joining is speaking and leaving is falling silent.
+A message carries its author, its signing time and a signature. A private message also carries its addressee and its author's public key. A carrier adds forwarding fields, which are not signed.
 
-### 1.2 Keys
+The Room has no roster. Presence is derived from unexpired public messages.
 
-A phone never uses one key for two jobs. The signing key says who a phone is; the receiving key lets other phones seal a message to it. Keeping them apart means a signing key can never be turned into a way of reading a body.
+### 1.2 Key material
 
-Keys are material, not objects: they have no identity of their own, so they are listed here as halves instead of appearing in the chart above.
-
-| Key | Held by | Job |
+| Key | Holder | Function |
 | --- | --- | --- |
-| Signing, private | its owner | signs everything that phone sends |
-| Signing, public | anyone who holds it | proves a message came from that person |
-| Receiving, public | people who have exchanged keys with the owner | lets them seal a private body to it |
-| Receiving, private | its owner alone | opens a body sealed to it |
+| Signing key, private | Owner | Signs outgoing messages. |
+| Signing key, public | Any phone that holds it | Verifies the author of a message. |
+| Receiving key, public | Phones that have exchanged keys with the owner | Seals private bodies to the owner. |
+| Receiving key, private | Owner | Opens bodies sealed to the owner. |
 
-A phone hands its receiving key to the phones it meets and retires it on a fixed cadence, erasing the private half once no carrier sealed to it can still be fresh. That erasure is what makes an old carrier useless to a later thief; the cadence and the freshness window belong to the cryptography and protocol documents.
+The signing key identifies a Person and is not used for key agreement. A receiving key is published to phones that exchange keys with its owner and is replaced at a fixed interval. The retired private half is erased once no carrier sealed to it can still be valid.
 
-### 1.3 What a phone keeps about a person
+### 1.3 Local records
 
-| Record | What it is | What it does |
+| Record | Content | Effect |
 | --- | --- | --- |
-| Contact | the keys learned for one person | nothing from that person is shown until it exists |
-| Block | the owner's refusal of a person | their carriers are dropped without being stored, shown, relayed or acknowledged |
-| Hide | the owner's wish not to read a person in a room | their messages are stored as normal but left out of what is shown |
+| Contact | Keys learned for one Person. | Nothing from that Person is displayed until a Contact exists. |
+| Block | The owner's refusal of a Person. | Carriers from that Person are discarded without storage, display, forwarding or acknowledgement. |
+| Hide | The owner's decision not to display a Person in a room. | Messages are stored normally and omitted from the view. |
 
-A person becomes a contact the first time a key is learned, and the phone marks that first moment once. Blocking and hiding are decisions the owner makes; neither one travels on the wire, so neither can be read by the person it concerns.
+A Contact is created when a key is first learned. Block and Hide are local records; neither is transmitted.
 
-## 2. Parts
+## 2. Components
 
 ```mermaid
 flowchart LR
     Radio["Radio"] --> Rules["Rules"]
     Discovery["Discovery"] --> Rules
-    Clock["Clock and chance"] --> Rules
+    Clock["Clock"] --> Rules
+    Random["Randomness"] --> Rules
     Rules --> Radio
     Rules --> Discovery
     Rules --> Vault["Vault"]
@@ -84,64 +79,65 @@ flowchart LR
     Rules --> Screen["Screen"]
 ```
 
-| Part | Pure | Responsibility |
+| Component | Pure | Responsibility |
 | --- | --- | --- |
-| Rules | yes | runs every check a carrier must pass, decides what to keep, show, seal, relay or drop, and produces the view |
-| Screen | yes | renders the view and decides nothing |
-| Radio | no | moves bytes without parsing them or choosing what they mean |
-| Discovery | no | exchanges keys with a phone in range |
-| Vault | no | signs, opens and erases, and never holds a readable transcript |
-| Contacts | no | remembers people, their keys and the owner's decisions about them |
-| Transcript | no | remembers messages and what was shown |
-| Queue | no | holds carriers waiting to be passed on |
-| Clock and chance | no | the only source of time and randomness |
+| Rules | yes | Evaluates carriers, applies policy and produces the view. |
+| Screen | yes | Renders the view. |
+| Radio | no | Transfers bytes. |
+| Discovery | no | Exchanges keys with phones in range. |
+| Vault | no | Signs, opens and erases key material. |
+| Contacts | no | Stores People, their keys and the owner's decisions. |
+| Transcript | no | Stores messages and display state. |
+| Queue | no | Stores carriers awaiting forwarding. |
+| Clock | no | Supplies time. |
+| Randomness | no | Supplies random values. |
 
-Every part that is not pure sits behind a substitutable interface, so the rules can run and be tested with no radio, no clock and no key material.
+Each component is accessed through an interface that can be replaced. The core runs and is tested without radio, clock or key material.
 
 ## 3. Guarantees
 
-| Property | Guaranteed | Not claimed |
+| Property | Provided | Not provided |
 | --- | --- | --- |
-| Authorship | a stored message is signed by the person it names | that the author tells the truth |
-| Confidentiality | only the addressee can open a private body | that anything protects the author's own copy |
-| Forward secrecy | once retired keys are erased, a recorded carrier cannot be reopened from that phone | anything about a phone taken while its keys are live |
-| Metadata | an author, a signing time and, on a private message, an addressee stay readable so a carrier can be routed | anonymity of who speaks to whom |
-| Relaying | a relay can neither read nor alter a private body | that a relay must pass anything on, since it can always drop |
-| Membership | a private chat is exactly the two phones that wrote to each other | moderation, removal, a roster, or any way to add a third phone |
+| Authorship | Every stored message is signed by the Person named as its author. | That the author's statements are true. |
+| Confidentiality | A private body can be opened only by its addressee. | Protection of the author's own copy. |
+| Forward secrecy | A recorded carrier cannot be reopened from a phone once the keys it was sealed to have been erased. | Protection of a phone captured while its keys are in use. |
+| Metadata | Author, signing time and, for a private message, addressee are readable so that carriers can be routed. | Anonymity of communication partners. |
+| Relaying | A relay cannot read or alter a private body. | Delivery, since a relay may discard a carrier. |
+| Membership | A private chat contains exactly the two People that exchanged keys. | Moderation, removal, rosters, or the addition of a third participant. |
 
-## 4. Receiving a carrier
+## 4. Carrier handling
 
 ```mermaid
 flowchart TD
-    A["carrier arrives"] --> B{"one whole carrier of a known kind"}
-    B -- "no" --> X["discard silently"]
-    B -- "yes" --> C{"signature verifies under the author's key"}
+    A["Carrier received"] --> B{"Complete and of a known kind"}
+    B -- "no" --> X["Discard"]
+    B -- "yes" --> C{"Signature verifies under the author's key"}
     C -- "no" --> X
-    C -- "yes" --> D{"signing time is inside its life and near this clock"}
+    C -- "yes" --> D{"Signing time is valid"}
     D -- "no" --> X
-    D -- "yes" --> E{"message id is new to this phone"}
+    D -- "yes" --> E{"Identifier is new"}
     E -- "no" --> X
-    E -- "yes" --> F{"names another phone"}
-    F -- "yes" --> G{"forwarding budget and queue room"}
-    G -- "yes" --> H["queue to pass on"]
-    G -- "no" --> Z["nothing more to do"]
-    F -- "no" --> I{"author blocked"}
+    E -- "yes" --> F{"Addressed to another phone"}
+    F -- "yes" --> G{"Forwarding budget and queue space"}
+    G -- "yes" --> H["Queue for forwarding"]
+    G -- "no" --> Z["No further action"]
+    F -- "no" --> I{"Author blocked"}
     I -- "yes" --> X
-    I -- "no" --> J["store and show"]
-    J --> K{"public message"}
+    I -- "no" --> J["Store and display"]
+    J --> K{"Public message"}
     K -- "yes" --> G
     K -- "no" --> Z
 ```
 
-| Check | Question | If it fails |
+| Check | Condition | Result if not met |
 | --- | --- | --- |
-| Form | is this one whole carrier of a known kind? | discard |
-| Authorship | does the signature verify under the author's key, held or carried? | discard |
-| Freshness | is the signing time inside its life and near this phone's clock? | discard |
-| Repetition | is this message id new to this phone? | discard |
-| Block | has the owner refused the author? | discard, keeping the contact and the past |
+| Form | The carrier is complete and of a known kind. | Discard. |
+| Authorship | The signature verifies under the author's key, held or carried. | Discard. |
+| Freshness | The signing time is within its validity period and near the local clock. | Discard. |
+| Repetition | The identifier has not been processed. | Discard. |
+| Block | The author is not blocked. | Discard; the Contact and existing history are retained. |
 
-What survives every check is shown when it is public or when it names this phone, and passed on when it is public or when it names another phone, so a public message is both. Passing one on is bounded by a forwarding budget and by queue room, and changes only the forwarding fields, so the author's signature still covers everything a reader relies on. A phone that discards a carrier says nothing to anyone: no error, no retry and no report.
+A carrier that passes all checks is delivered if it is public or addressed to this phone, and forwarded if it is public or addressed to another phone. A public message is both delivered and forwarded. Forwarding modifies only forwarding fields, which the author's signature does not cover. A discarded carrier produces no response, retry or diagnostic.
 
 ## 5. Private conversations
 
@@ -153,31 +149,31 @@ sequenceDiagram
     participant B as Bob
     A->>B: discovery: signing key and receiving key
     B->>A: discovery: signing key and receiving key
-    Note over A: learns Bob's receiving key
-    A->>B: private message: author, addressee, time, signature, body sealed to Bob
-    Note over B: checks the author key, the signature, the time and the id, then opens the body
-    B->>A: reply: same shape, sealed to Alice
-    Note over A: the reply is the only sign that the first message arrived
+    Note over A: stores Bob's receiving key
+    A->>B: private message: author, addressee, signing time, signature, body sealed to Bob
+    Note over B: verifies author key, signature, time and identifier, then opens the body
+    B->>A: reply: same fields, sealed to Alice
+    Note over A: the reply is the only acknowledgement
 ```
 
-### 5.2 An established chat
+### 5.2 Established chat
 
 ```mermaid
 sequenceDiagram
     participant A as Alice
     participant B as Bob
-    Note over A,B: each already holds the other's receiving key
+    Note over A,B: both phones hold each other's receiving key
     A->>B: message sealed to Bob
-    B->>A: message sealed to Alice, sent before Alice's has arrived
-    Note over A: opens it, stores it and shows it
-    Note over B: opens Alice's, stores it and shows it
+    B->>A: message sealed to Alice, sent before Alice's message arrives
+    Note over A: opens, stores and displays
+    Note over B: opens, stores and displays
     A->>B: reply
     B->>A: reply
-    Note over A,B: the two replies cross; each phone keeps what arrived and orders nothing
+    Note over A,B: replies cross; each phone stores what it receives and imposes no order
 ```
 
-| Situation | What happens |
+| Situation | Behaviour |
 | --- | --- |
-| First message | sealed to the receiving key the sender holds, learned by discovery or from a message that carried it; with no such key the sender cannot write at all |
-| Reply | sealed to the receiving key the replier holds; the reply itself is the only acknowledgement |
-| Messages crossing | each phone stores what arrived and answers it; neither waits, reconciles nor reorders |
+| First message | Sealed to a receiving key held by the sender, learned through discovery or carried by an earlier message. A sender without a receiving key cannot send. |
+| Reply | Sealed to a receiving key held by the replier. The reply is the only acknowledgement. |
+| Crossed messages | Each phone stores and answers what it receives. No ordering or reconciliation is applied. |
