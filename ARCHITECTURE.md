@@ -1,121 +1,119 @@
 # Sidle architecture
 
-Sidle is messaging between phones in the same place, carried phone to phone over Bluetooth and Wi-Fi.
-There is no server, no account and no registry. A correspondent is a key.
+Sidle is messaging between nearby phones, carried directly and through other phones over Bluetooth and
+Wi-Fi.
 
-This is the root document. It fixes the vocabulary and the rules. Every rule is numbered and citable
-from a test, a review or a sub-document. Sub-documents specify one part more precisely and never
-contradict this one.
+This document fixes the system-wide model and decisions. Each rule is numbered for citation.
+Sub-documents define mechanisms and exact values without contradicting this document.
 
 ## 1. The model
 
 | Term | Meaning |
 | --- | --- |
-| **Person** | A key pair. Their id is the SHA-256 hash of their public key, 64 hex characters; their name and picture are derived from it. |
-| **Public message** | A message anyone in range may read: signed, not sealed. |
-| **Private message** | A message sealed to exactly one person: signed and encrypted. |
-| **Room** | The public conversation. One for everybody, plain text. |
-| **Default room** | That room, unnamed, id `00000000-0000-0000-0000-000000000000`. |
-| **Private chat** | The conversation between two people. Not an object, not a channel: the set of private messages that two ids have exchanged. |
-| **First contact** | The first message this phone has received from an id. |
+| **Person** | A key pair. Their name and picture are derived locally from their id. |
+| **Public message** | A signed, unencrypted message in the room. |
+| **Private message** | A signed message encrypted for exactly one person. |
+| **Room** | The single public conversation. |
+| **Private chat** | The private messages exchanged between two ids. It has no separate identity. |
+| **First contact** | The local record of the first verified message received from an id. |
 
 ```mermaid
 flowchart LR
     Person["Person<br/>id = SHA-256 of public key"]
-    Public["Public message<br/>signed, unsealed"]
-    Room["Room<br/>plain text, nil UUID"]
-    Private["Private message<br/>sealed to one person"]
-    Chat["Private chat<br/>the conversation with that person"]
+    Public["Public message<br/>signed, unencrypted"]
+    Room["Room<br/>public, nil UUID"]
+    Private["Private message<br/>encrypted for one person"]
+    Chat["Private chat<br/>messages between two ids"]
 
     Person -->|"posts"| Public
     Public -->|"belongs to"| Room
-    Person -->|"seals to one person"| Private
-    Private -->|"is the whole of"| Chat
+    Person -->|"encrypts for one person"| Private
+    Private -->|"forms"| Chat
 ```
 
 ## 2. Arrival
 
 ```mermaid
 flowchart TD
-    In["A line arrives"] --> Well{"Well formed, within its size limit"}
-    Well -->|"no"| Drop1["Dropped, logged once"]
-    Well -->|"yes"| Key{"Author's key established"}
-    Key -->|"carried in the frame"| Sig{"Signature verifies"}
-    Key -->|"neither held nor carried"| Drop2["Dropped: a public message from an unknown author"]
-    Sig -->|"no"| Drop3["Dropped: never shown, never carried"]
-    Sig -->|"yes"| Addr{"Addressed to this phone"}
-    Addr -->|"yes"| Open["Opened, then shown and stored"]
-    Addr -->|"no"| Member{"Posted in a room this phone holds"}
-    Member -->|"yes"| Read["Shown and stored, author noted as here"]
-    Member -->|"no"| Carry["Carried on, within hop, age and queue limits"]
+    In["A message arrives"] --> Well{"Well formed, within its size limit"}
+    Well -->|"no"| Drop1["Dropped silently"]
+    Well -->|"yes"| Key{"Author's public key available"}
+    Key -->|"private, carried in message"| Sig{"Signature verifies"}
+    Key -->|"public, held locally"| Sig
+    Key -->|"not available"| Drop2["Dropped silently: unknown public author"]
+    Sig -->|"no"| Drop3["Dropped silently"]
+    Sig -->|"yes"| Type{"Private or public"}
+    Type -->|"private"| Addr{"Addressed to this phone"}
+    Addr -->|"yes"| Open["Opened, stored and shown"]
+    Addr -->|"no"| Carry["Relayed within fixed bounds"]
+    Type -->|"public"| Read["Stored and shown, author noted as present"]
+    Read --> Carry
 ```
 
-**I1 · Every line carries its author's signature.**
+**I1 · Every message is signed with the private key whose public key hashes to the author's id.**
 
-**I2 · Relaying never rewrites a signature.**
+**I2 · Relaying never alters signed content or a signature.**
 
-**I3 · A private message also carries its author's public key.**
+**I3 · A private message carries its author's public key.**
 
-**I4 · A public message carries no key**, and is read only from an author whose public key this phone
-holds; its id follows from that key. An author it holds no key for is dropped.
+**I4 · A public message carries no public key.** It is accepted only from an author whose public key this
+phone already holds; the author's id follows from that key. Otherwise the message is dropped.
 
-**I5 · Verification precedes storage, display, acknowledgement and relay:** form and size, author's key,
-signature, addressee.
+**I5 · Verification precedes storage, display, acknowledgement and relay:** validate form and size,
+establish the author's public key, verify the signature, then apply message-type and addressee checks.
 
-**I6 · A line that fails a check is dropped silently:** never shown, never carried, no reply, no
-diagnostic, no retry.
+**I6 · A message that fails a check is dropped silently:** no storage, display, relay, reply, diagnostic
+or automatic retry.
 
-**I7 · Identity is unforgeable, retyped words are not.** A re-signed copy is the copyist's message and
-nothing prevents it.
+**I7 · Authorship cannot be forged without the author's private key.** Anyone can retype and sign another
+person's words; that copy is attributed to the copyist.
 
 ## 3. Identity
 
-**I8 · An id is the SHA-256 hash of the person's public key**, 64 hex characters; shorter forms are
+**I8 · A person's id is the SHA-256 hash of their public key**, encoded as 64 hexadecimal characters.
+Anyone holding the public key can verify the id without an authority or directory. Shortened forms are
 display only.
 
-**I9 · An id needs no authority and no directory:** anyone holding the key can check it.
+**I9 · An identity key pair is created once and never replaced, rotated or reissued.** No protocol
+detects or announces a change of identity key.
 
-**I10 · A key pair is created once and kept:** never replaced, rotated or reissued, and no protocol
-detects or announces a change of key.
+**I10 · A reinstall creates a new person.** The old conversation remains unmarked; there is no
+succession, recovery or transfer.
 
-**I11 · A reinstall is a new person.** The old conversation goes cold unmarked; there is no succession,
-recovery or transfer.
+**I11 · A name is derived locally from the id using a fixed word list.** Names are never transmitted,
+claimed, signed, sequenced or retained as history.
 
-**I12 · A name is derived from the id and never sent:** words taken from a fixed word list by the bytes of
-the id, with no name to claim, sign, sequence or keep a history of.
+**I12 · A picture is derived locally from the id and drawn where it is shown.** Pictures are never
+transmitted, requested, approved or cached.
 
-**I13 · A picture is derived from the id the same way and drawn where it is shown:** never transmitted,
-requested, approved or cached.
+**I13 · Name and picture derivation are pure functions pinned by fixed input-output vectors.** Changing
+either function changes the corresponding presentation of every person.
 
-**I14 · Derivation is a pure function pinned by fixed input-output pairs.** A change to the word list or
-the drawing rule renames and redraws every person, and is not a change to make.
-
-**I15 · The first message from an id is recorded as first contact**, decided by this phone from its own
-store and never announced.
+**I14 · The first verified message received from an id is recorded locally as first contact.** No
+message announces it.
 
 ## 4. The room
 
-**I16 · The room is plain text:** signed, not sealed, readable by anyone in range and by any carrying
-phone.
+**I15 · The room is public plain text:** signed, unencrypted and readable by anyone in range and by any
+phone carrying its messages.
 
-**I17 · Treating its content as private is a defect.**
+**I16 · There is one room and every phone has it.** Its id is
+`00000000-0000-0000-0000-000000000000`; it has no name and is never created, joined or left.
 
-**I18 · There is one room and every phone has it**, id `00000000-0000-0000-0000-000000000000`, no name,
-never created, joined or left. A room id is a label, not the hash of a key, and there is no room key:
-nothing is sealed to a room and no key speaks for one.
+**I17 · A room id is a label, not the hash of a key.** There is no room key: nothing is encrypted to a
+room and no key speaks for one.
 
-**I19 · The room has no roster.** Its members on a phone are the ids whose messages that phone has read
-there, plus itself.
+**I18 · The room has no roster.** A phone's local member list contains itself and the ids whose public
+messages it has accepted. The list is inferred per phone and is never announced, agreed, authoritative
+or used to gate access.
 
-**I20 · That list is local inference:** per phone, never announced, never agreed, never authoritative,
-never gating.
+**I19 · Presence expires through silence.** A phone that stops accepting messages from an id stops
+listing it; no departure message is sent.
 
-**I21 · Presence is silence.** A phone that stops hearing an id stops listing it, and nothing is said
-either way.
+**I20 · No protocol lets one person remove or exclude another person from the room for other phones.**
 
-**I22 · Nobody can remove another person from the room, and nobody can be kept out of it.**
-
-**I23 · Blocking a person drops their messages and removes them from every list on this phone.**
+**I21 · Blocking is local:** it drops the blocked person's messages and removes their id from this
+phone's lists without affecting other phones.
 
 ## 5. Private chats
 
@@ -123,102 +121,97 @@ either way.
 sequenceDiagram
     participant A as Alice
     participant B as Bob
-    A->>B: private message, sealed to Bob, signed by Alice
-    Note over B: verified from the carried key, first contact marked, nothing sent back
-    Note over B: accepting means not dropping Alice from now on
-    B->>A: reply, sealed to Alice
-    Note over A: the reply is the only acknowledgement that exists
+    A->>B: Private message, Alice's key, encrypted body, signature
+    Note over B: Verify and record first contact locally
+    Note over B: Accept or decline locally, send nothing
+    B->>A: Reply, encrypted to Alice and signed by Bob
+    Note over A: The reply is the only acknowledgement
 ```
 
-**I24 · A private chat is a pair, not an object:** the conversation between this phone and one other id,
-whose id is the whole identity of the chat.
+**I22 · A private chat is defined by exactly two ids.** It has no chat id, seats, roster, invitation,
+acceptance, revocation or other control frames; nothing on the wire names it. There is no group form.
 
-**I25 · It has no id, no seats, no roster, no invitation, acceptance or revocation, and nothing on the
-wire names it.**
+**I23 · A private message is encrypted to its addressee and signed by its author.** Both are required.
 
-**I26 · Exactly two people, always.** A third can never join, be added, or read what the pair exchange;
-no one can be invited in or pushed out.
+**I24 · A private chat begins with the first private message.**
 
-**I27 · A private message is sealed to the addressee and signed by its author.** A message that is not
-both is not a private message.
+**I25 · Accepting a correspondent means not dropping their messages; declining means dropping them.**
+Both decisions are local and silent.
 
-**I28 · A private chat begins with the first private message.**
+**I26 · A reply is the only acknowledgement.** A first message and a reply may cross; each side stores
+what it received without reconciliation.
 
-**I29 · Accepting a correspondent means not dropping them; declining means dropping them**, locally and
-silently.
+**I27 · Revoking a private chat means blocking the correspondent.** No protocol state is torn down, the
+conversation remains as history and no notification is sent.
 
-**I30 · A reply is the only acknowledgement.** A message and a reply may cross, and each side keeps what
-it received.
+**I28 · There are no delivery or read receipts in private chats or in the room.** No message causes a
+frame whose only content is that another message was received or seen.
 
-**I31 · Revoking means blocking:** nothing is torn down, the conversation stays as history, and no
-notification is sent.
+**I29 · Apart from a reply, seeing the person in range is the sender's only signal.** It proves neither
+delivery nor reading.
 
-**I32 · There are no receipts anywhere.** No message causes a frame whose only content is that another
-message was seen.
-
-**I33 · After sending, the only evidence a sender has is seeing that person in range.**
-
-**I34 · The room never becomes a private chat and a private chat never becomes the room.**
+**I30 · The room never becomes a private chat and a private chat never becomes the room.**
 
 ## 6. Confidentiality
 
-**I35 · Bodies are sealed with hybrid key agreement:** an ephemeral P-256 exchange and an ML-KEM-768
-encapsulation into AES-256-GCM. Recorded traffic does not become readable later.
+**I31 · Private message bodies use hybrid key establishment:** ephemeral P-256 ECDH and ML-KEM-768
+encapsulation feed AES-256-GCM. Breaking either component alone must not expose a body.
 
-**I36 · The sender signs the envelope.** Authenticity is held to the same standard as confidentiality;
-the signature scheme is fixed in the crypto sub-document.
+**I32 · The sender signs the complete envelope.** Signatures must resist a quantum adversary; the crypto
+sub-document fixes the signature scheme.
 
-**I37 · The identity key signs and never decrypts:** nothing is sealed to it and no body is opened with
-it.
+**I33 · The identity key signs and never decrypts.** No message body is encrypted to or opened with it.
 
-**I38 · Bodies are sealed to a separate receive key that rotates.** The key that opens a message never
-opened earlier traffic.
+**I34 · Receive keys rotate by generation.** Each generation is signed by the recipient's identity key,
+and each body is encrypted to one of those generations.
 
-**I39 · A receive key is destroyed when the messages it can open can no longer arrive.** Generations are
-minted on a fixed cadence, kept for the message lifetime, and erased on drop.
+**I35 · A receive-key generation is retired and its private half erased as soon as messages encrypted to
+it can no longer arrive.** The crypto sub-document fixes its cadence and retention window.
 
-**I40 · Forward secrecy is bounded by the message lifetime.** A captured phone opens only the traffic
-whose keys still exist on it.
+**I36 · Forward secrecy is bounded by the message lifetime.** Capturing a phone exposes previously
+recorded ciphertext only where the corresponding receive key remains on it; erasing a generation
+prevents later decryption of its recorded ciphertext on that phone.
 
-**I41 · Sealing fails closed:** no clear-text fallback, and an unsealed message is never presented as
-private.
+**I37 · Encryption fails closed.** Without an authenticated receive-key generation, no clear-text or
+unauthenticated fallback is sent and no unencrypted message is presented as private.
 
-**I42 · A carrying phone cannot open or republish a body it relays:** it never held the key that opens it.
+**I38 · A private message body is opaque to relays.** Relaying neither opens nor replaces it.
 
 ```mermaid
 flowchart LR
     Identity["Identity key pair<br/>signs everything, opens nothing"]
     Gen["Receive key, generation N<br/>minted on a fixed cadence"]
-    Body["Message body<br/>sealed to generation N"]
-    Keep["Kept for the message lifetime<br/>while its messages can still arrive"]
-    Gone["Erased<br/>that traffic is unreadable forever"]
+    Body["Message body<br/>encrypted to generation N"]
+    Keep["Retained while its messages<br/>can still arrive"]
+    Gone["Private half erased<br/>this phone cannot decrypt that generation's recorded ciphertext"]
 
     Identity -->|"signs the announcement of"| Gen
-    Gen -->|"seals and opens"| Body
+    Gen -->|"encrypts and opens"| Body
     Gen -->|"retained"| Keep
     Keep -->|"generation expires"| Gone
 ```
 
 ## 7. Transit
 
-**I43 · A phone carries lines it did not write**, within a fixed budget of hops, age and queue; past it
-the line is dropped.
+**I39 · A phone relays messages it did not write within fixed hop, age and queue bounds.** A message
+past those bounds is dropped.
 
-**I44 · Delivery is never promised, never confirmed, never retried on the sender's behalf.**
+**I40 · Delivery is best effort:** the protocol does not promise or confirm delivery and does not
+automatically retry on the sender's behalf.
 
-**I45 · There is no server, no account and no directory.** A phone holds everything it knows.
+**I41 · There is no server, account or identity directory.** Every phone holds all the state it uses.
 
-**I46 · Every collection is bounded and evicts by policy, never by growth.** Each size is fixed by the
-sub-document that owns it.
+**I42 · Every retained collection has a fixed bound and an explicit eviction policy.** The sub-document
+that owns the collection fixes both.
 
 ## 8. Testability
 
-**I47 · Nothing durable is written outside the vault:** keys live in the Android keystore behind one
-vault interface.
+**I43 · Private key material is persisted only through one vault interface backed by Android Keystore.**
 
-**I48 · One stateful seam per capability:** storage, radio, clock, randomness and the vault.
+**I44 · Storage, radio, clock, randomness and the vault each sit behind one stateful interface consumed
+by stateless rules.**
 
-**I49 · A rule is tested by substituting state and nothing else**, and every rule is checkable without
+**I45 · Tests substitute those stateful implementations.** Every rule is testable at build time without
 hardware.
 
-**I50 · The build fails if a suite reports nothing.**
+**I46 · The build fails if a test suite runs no tests.**
