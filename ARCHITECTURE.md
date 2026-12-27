@@ -27,35 +27,46 @@ tests that used to need two handsets.
 
 ## 2. Identity and keys
 
-A phone's identity is the SHA-256 hash of its encoded P-256 public key. Nothing else may claim that
-identity, because nothing else can produce the matching signature. There is no registry, no
-account, and no rotation protocol: a new key pair is a new phone.
+A phone's identity is the SHA-256 hash of its encoded P-256 public key. Signed messages and
+capability announcements cannot authenticate as that identity without the matching private key;
+relayed discovery cells remain unauthenticated observations. There is no registry, no account, and
+no identity-rotation protocol: a new P-256 key pair is a new phone.
 
 Alongside the P-256 key sits a companion **ML-KEM-768** key pair. It is announced, never assumed: a
 phone broadcasts a signed capability frame naming its identity, its ML-KEM public key and a
 generation number. A receiver accepts one only if it already holds a verified P-256 key for that
 identity, the signature checks out, and the announcement is not older than the one it has. Two
-different keys claimed at the same generation are a conflict and are refused, which is what makes key
-substitution an attack that fails rather than one that succeeds quietly.
+different keys claimed at the same generation are a conflict and are refused, so same-generation key
+substitution fails rather than succeeding quietly.
 
-Both private keys live in the same encrypted state file: the file is sealed with AES-GCM under a
-non-exportable Android Keystore wrapping key, and the ML-KEM private key never leaves it. A phone
-that cannot read its own state stops and says so rather than minting a new identity behind your back.
+The P-256 private key and the 64-byte ML-KEM generation seed (`d || z`) are sealed in the vault's
+namespaced preferences with AES-GCM under a non-exportable Android Keystore wrapping key. This is
+separate from the similarly wrapped app-state JSON. Reload reconstructs the ML-KEM private/public
+pair from the seed and checks it against the stored public material. Damaged or mismatched stored
+material fails closed rather than silently minting a replacement under the same identity. Android
+backup and device transfer are disabled, so this is not cross-device recovery.
 
 ## 3. Sealing
 
-Everything person-to-person travels in an **envelope**: a signed, addressed, self-contained frame.
+Every person-to-person content or control payload travels in an **envelope**: a signed, addressed,
+self-contained frame. Delivery receipts are the explicit exception described below.
 
-The current envelope version is hybrid. The sender performs an ephemeral P-256 ECDH with the
+The current envelope version is v2. The sender performs an ephemeral P-256 ECDH with the
 recipient's identity key and an ML-KEM-768 encapsulation to the recipient's announced key, mixes both
-shared secrets with HKDF-SHA256, and encrypts with AES-256-GCM. The envelope names the recipient, the
-sender, the message id, its creation and expiry instants, the ML-KEM key id it was sealed to, the
-ciphertext, and an ECDSA signature over the lot. The associated data covers the header without the
-ciphertext, so a carrier cannot re-address a message, and it names the KEM key id, so an envelope
-cannot be opened against a different key than the one it was sealed to.
+shared secrets with domain-separated HKDF-SHA256, and encrypts with AES-256-GCM. Its fixed wire order
+is version, creation/expiry times, message id, sender/recipient identity hashes, sender public key,
+ephemeral P-256 public key, 32-byte KEM key id, 1,088-byte KEM ciphertext, 12-byte AES-GCM IV,
+ciphertext/tag, and DER ECDSA signature. The canonical header without the signature is AEAD AAD;
+ECDSA signs every field including the KEM and AES ciphertexts. The historical v1 order remains
+decodable but is never produced for new sends.
 
-Five things travel this way: direct messages, private-chat message bodies, room membership frames,
-portrait requests and pieces, and profile announcements.
+The signed capability frame is `Q|identity|KEM-public-key|generation|signature`, with unpadded
+Base64url binary fields and ECDSA over `Q|identity|KEM-public-key|generation`. The current generation
+is 1. A private inner plaintext is `M|1|roomId|base64url(body)`; direct text carries an authenticated
+`D|1|` type prefix so text that resembles a private payload cannot change its routing.
+
+Six payload categories travel this way: direct messages, private-chat message bodies, room
+membership frames, portrait requests and pieces, and profile announcements.
 
 Three things do not. Room lines are signed broadcasts because a room is public by definition.
 Receipts are signed, unencrypted frames because they prove delivery rather than carry content.
@@ -63,10 +74,14 @@ Capability frames are signed broadcasts because a public key has to be published
 
 The rule that matters is the last one: **fail closed**. If a peer has no verified hybrid capability,
 sending raises an error. There is no plaintext path and no classical-only path to fall back to, and a
-message sealed to an older envelope format is never produced. Older envelopes are still *readable*
-when they were addressed to this phone, so an upgrade does not lose traffic already in the air, but
-nothing new is ever sealed that way. Queued classical or plaintext material that this phone itself
-wrote before the upgrade is dropped instead of being retransmitted.
+message sealed to an older envelope format is never produced. A currently running upgraded app can
+still read historical v1 envelopes addressed to it and can accept known-format legacy queued state;
+legacy private `B|` plaintext and classical pending queue entries are dropped rather than
+retransmitted as private bodies.
+
+Compatibility is not end-to-end across mixed versions. Old apps ignore `Q|`, reject v2 envelopes and
+do not relay them. Rolling back to an old queue parser may delete queued v2 entries. Old private
+plaintext and recorded v1 P-256-only ciphertext cannot be protected retroactively.
 
 ## 4. Rooms, membership, and who may speak
 
@@ -95,15 +110,15 @@ the same message, which is why a store-and-forward mesh can retry without invent
 Three limits decide whether a phone passes something on:
 
 - **Hops.** A message starts with three forwards and each logical forward decrements the count once.
-  At zero the line is kept but never offered again — on both the direct and the room path, which used
-  to differ at exactly this boundary.
+  At zero a final recipient can still read it, but it is not retained for relay or offered again —
+  on both the direct and the room path, which used to differ at exactly this boundary.
 - **Age.** A message lives three days from its author's clock. Traffic dated more than five minutes
   in the future is refused rather than trusted, and comparisons are written so that extreme
   timestamps cannot overflow into a false answer. The same rule is applied when a relay admits
   traffic, when a final reader looks at it, and when a pending queue is scanned.
-- **Duplicates.** Ids already seen are not forwarded again, within a bounded history. Losing an old
-  id to that bound means a very old duplicate could travel again; it cannot mean a message is
-  forgotten before its lifetime is up.
+- **Duplicates.** Ids already seen are not forwarded again, within a bounded history. When that
+  history evicts an id, a duplicate can travel again, even if the original lifetime has not elapsed;
+  the bound is a replay-suppression limit, not a permanent exactly-once guarantee.
 
 Envelopes for other people are carried without being opened — but only after the signature and the
 timestamps have been checked, so a carrier cannot be used as free storage by anyone with a socket.
@@ -190,7 +205,16 @@ The driving guard suspends sending and relaying while motion says the phone is i
 or while the manual switch is on; it reads speed and fix freshness from location callbacks and never
 stores or sends coordinates.
 
-## 13. Verification
+## 13. Radio-size limits
+
+A minimal v2 envelope and a signed `Q|` capability are each roughly 2 KiB on the wire. At the default
+20-byte GATT write payload, either takes about 100 writes; larger negotiated MTUs reduce that count.
+`P|` discovery and `Q|` capabilities are currently emitted every cycle, and `localFrames()` selects
+queued work by item count rather than encoded bytes, negotiated MTU or write count. Low-MTU
+fragmentation, 15-second sync-timeout pressure and physical interoperability therefore remain open
+validation work, not properties established by the JVM suite.
+
+## 14. Verification
 
 There are three layers, and each is honest about its reach.
 
@@ -201,7 +225,7 @@ gates described in section 1.
 
 **The app suite** (`./apptest.sh`) runs 110 JUnit tests on the JVM under Robolectric, with real
 Android classes but no phone: the vault and its encrypted state, hybrid sealing, private-chat
-membership and queue migration, receipts, reachability, photo consent and files, copy, and five
+membership and legacy-queue dropping, receipts, reachability, photo consent and files, copy, and five
 two-phone scenarios — a name crossing and being acknowledged, a portrait waiting for consent, a room
 being announced and joined, a name and a photo published in the same instant, and a private chat
 whose words are proved not to appear in any emitted frame.
@@ -210,8 +234,8 @@ whose words are proved not to appear in any emitted frame.
 Keystore signing and unwrapping, the camera-to-portrait path and its size and format refusals, a
 store round trip, and the same two-phone name, photo and room flows as the JVM tests. Its remaining
 value is exactly what a JVM cannot provide — the real Keystore, real camera and JPEG decoding, and
-real BLE — and every flow in it now also runs at build time, so a regression is caught in CI rather
-than in a manual run across a desk.
+real BLE. The protocol flows also have JVM/loopback coverage, but those tests are not evidence of
+physical-device behavior and no CI/device run is claimed here.
 
 `./verify.sh` runs the first two layers and a clean offline release build in one command. It fails if
 either suite reports no tests, which is the failure mode that makes a green build meaningless.
@@ -221,7 +245,7 @@ that an OEM's power management leaves the service alive, how much battery the ap
 camera produces what the codec expects, or that the cryptography survives a determined review. Those
 are hardware and human questions.
 
-## 14. Requirements and where they stand
+## 15. Requirements and where they stand
 
 Ids are kept so old discussions still refer to something. Each row is what the requirement means in
 plain terms and how the current code meets it.
@@ -245,7 +269,7 @@ plain terms and how the current code meets it.
 | **R15** | Direct-message confidentiality should survive a future quantum adversary. | Met as specified: hybrid P-256 + ML-KEM-768 confidentiality. Authenticity stays classical, and this is not a claim that the whole protocol is post-quantum. |
 | **R16** | Delivery does not depend on a server. | Met. No account, no network permission, BLE only. |
 
-## 15. The seven conformance gaps, and what closed them
+## 16. The seven conformance gaps, and what closed them
 
 The previous pass published these as known defects. Each is now fixed and held by a test, and that
 is the difference between a gap list and a to-do list.
@@ -260,17 +284,23 @@ is the difference between a gap list and a to-do list.
 | **G-06** | A room receipt could retire a broadcast without proving room membership. | Room receipts require membership, or reachability in the open room, which has no roster. |
 | **G-07** | Discovery, replay, presence and relay bookkeeping could grow without limit. | Every collection has a documented bound and an eviction rule; relay and presence tables fail closed when full. |
 
-## 16. Limits that are decisions
+## 17. Limits that are decisions
 
 Some of what Sidle does not do is a choice rather than an unfinished job, and it is worth saying so.
 
-- **No forward secrecy.** Envelopes are sealed to long-term keys. A phone's keys plus a recording of
-  its traffic would open that traffic; a per-message ratchet is a different design.
-- **No metadata protection.** Who is talking, when, how often, from where, and in which room is
-  visible to anyone who can hear the radio.
-- **Classical signatures.** Confidentiality moves to hybrid post-quantum; authenticity stays on
-  ECDSA. A future quantum adversary could forge, not read.
+- **No forward secrecy or post-compromise security.** Envelopes are sealed to the recipient's static
+  P-256 and ML-KEM keys. Recorded traffic plus both relevant private keys opens that traffic while
+  the keys remain available; a per-message ratchet is a different design.
+- **No metadata anonymity.** Envelope identities, message ids, timing, sizes, KEM key ids and
+  exchange shape are visible. Private room ids and bodies are encrypted; open and named-room ids and
+  bodies are public.
+- **Classical signatures.** v2 confidentiality is hybrid, but authentication, discovery and receipts
+  remain classical. ECDSA forgery could enable impersonation or active capability substitution and
+  thereby compromise future conversations; it does not by itself decrypt correctly sealed
+  recordings.
 - **Open rooms are public.** That is what they are for.
-- **No key rotation.** Losing a phone means becoming a different phone, because there is nowhere to
-  publish a rotation that a stranger would have to believe.
+- **No identity rotation.** A new P-256 key pair is a new identity. KEM generation handling prevents
+  rollback and equal-generation substitution, but static KEM keys are not a forward-secret ratchet.
+- **No retroactive protection.** Historical private `B|` plaintext and v1 ciphertext cannot be made
+  confidential after they were emitted.
 - **No independent security review.** The design is argued and tested; it is not audited.

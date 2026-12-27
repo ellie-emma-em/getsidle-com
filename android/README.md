@@ -43,7 +43,7 @@ Run `../build.sh` as the core portability and regression gate before packaging t
 
 The JVM suite uses JUnit 4.13.2 and Robolectric 4.14.1; both are test-only dependencies. It covers
 application copy and widgets, the encrypted vault and its failure modes, hybrid sealing against NIST
-known-answer vectors, private-chat membership and queue migration, receipts, reachability, queue
+known-answer vectors, private-chat membership and legacy-queue dropping, receipts, reachability, queue
 bounds, portrait consent and transfer, notifications and window insets. `IdentityVault` has a
 package-private in-memory constructor so tests can create independent phones without a real
 Keystore; the signing, ECDH, ML-KEM and AES-GCM implementations remain the production ones.
@@ -133,16 +133,27 @@ The app does not declare `INTERNET`; delivery uses only the local radio.
   persisted under a non-exportable Android Keystore AES-GCM wrapping key (256-bit, with a 128-bit
   vendor-compatibility fallback). The SHA-256 hash of the public key is the identity. Failure to
   decrypt the vault is fatal rather than silently rotating the identity.
-- **Direct messages and portraits:** `CryptoBox` uses ephemeral P-256 ECDH, HKDF-SHA256 and
-  AES-256-GCM, with ECDSA author signatures. Ordinary private plaintext is capped at 8 KB and
-  envelopes expire after three days. **R15 hybrid post-quantum confidentiality is not implemented**;
-  this cryptography is classical and does not protect recorded traffic against a future quantum
-  adversary.
-- **Rooms:** `RoomLine` signs the room, message id, author, time and body but does not encrypt them.
-  Unknown-author lines may be relayed but are not displayed; known-author signature failures are
-  dropped rather than forwarded.
-- **Receipts:** signed by the confirming identity. A direct-message queue is retired only by its
-  recipient's valid receipt; relays cannot invent delivery by signing their own acknowledgement.
+- **Hybrid key persistence:** the 64-byte ML-KEM generation seed is sealed in the same namespaced
+  vault preferences, separately from app-state JSON. Reload reconstructs the key pair and checks the
+  stored public half; missing, damaged or mismatched material fails closed.
+- **Direct messages, private chats and portraits:** `CryptoBox` produces only envelope v2: fresh
+  ephemeral P-256 ECDH plus ML-KEM-768 encapsulation, domain-separated HKDF-SHA256 and AES-256-GCM,
+  with ECDSA signatures over the complete canonical envelope. The recipient's announced 1,184-byte
+  ML-KEM public key and 1,088-byte encapsulation ciphertext make minimal envelopes roughly 2 KiB on
+  the wire. Historical v1 envelopes remain readable, but new sends fail closed when no authenticated
+  hybrid capability is available. Private plaintext is capped at 8 KiB before encoding, and
+  envelopes expire after three days. **R15 hybrid confidentiality is implemented for new v2
+  direct/private bodies.** Signatures, capabilities and receipts remain classical ECDSA; static KEM
+  keys provide no forward secrecy or post-compromise security, and historical plaintext/v1 traffic
+  is not retroactively protected.
+- **Rooms:** `RoomLine` signs the room, message id, author, time and body but does not encrypt open
+  or named-room content. Unknown-author lines are neither displayed nor relayed; known-author
+  signature failures are likewise dropped. Private-chat bodies instead use encrypted `M|1|` payloads
+  in addressed v2 envelopes and require exactly two JOINED participants for sending and receipt.
+- **Receipts:** signed by the confirming identity. A private/direct queue is retired only by the
+  addressed recipient's valid receipt; a named-room receipt requires a JOINED member, and an open-room
+  receipt requires a currently reachable observer. Relays cannot invent delivery by signing their
+  own acknowledgement.
 - **Portrait consent:** sending requires a live request for the currently announced digest and
   explicit owner approval. Receiving requires a matching local request and the sender's announced
   digest. Completed bytes are hash-checked; unrequested, expired and wrong-digest pieces are refused.
@@ -153,6 +164,13 @@ The app does not declare `INTERNET`; delivery uses only the local radio.
   portrait index — with the Keystore wrapping key. Portrait JPEGs are separate app-private,
   content-addressed files and are not separately encrypted by Sidle. Settings and crash diagnostics
   also live outside that JSON blob.
+
+### Upgrade compatibility
+
+Old apps ignore `Q|`, reject v2 envelopes and do not relay them. Rolling back to an old queue parser
+may delete queued v2 entries. The upgraded app drops legacy private plaintext and classical pending
+queues rather than replaying them, and historical private `B|` plaintext or v1 ciphertext cannot be
+protected retroactively.
 
 ### Storage bounds
 
@@ -207,4 +225,8 @@ setup can exercise Android runtime behavior, but it cannot validate a physical t
 Real two-phone discovery and GATT sync, direct-message delivery on physical devices, third-phone
 store-and-forward, reconnect and MTU behavior across vendor stacks, field battery consumption and
 OEM background-service policy remain unverified. The seven debug-only runtime cases were not run in
-this verification. R15 hybrid post-quantum direct-message confidentiality remains unimplemented.
+this verification. Real Android Keystore execution and minified runtime behavior are likewise
+unverified: JVM tests use injected software wrapping, and a successful R8 build is not a device test.
+Minimal v2 envelopes and `Q|` capabilities are roughly 2 KiB each (about 100 default 20-byte writes),
+while discovery/capability announcements repeat every cycle and queue selection is item-count-based.
+Low-MTU delivery and 15-second sync-timeout pressure therefore remain open transport risks.

@@ -17,8 +17,9 @@ has not been independently reviewed. Please read the boundaries below before rel
 - **Talk in a room.** The open Nearby room needs no invitation, and a named room is a label rather
   than a lock: anyone in range can see it, join it and read what is said in it. Room messages are
   signed by their author and readable by anyone who hears them — that is what a room is.
-- **Start a private chat.** Two people, sealed end to end. The invitation, the answers, the words,
-  the acknowledgements and the portraits all travel in envelopes only the addressed phone can open.
+- **Start a private chat.** Two people, sealed end to end. The invitation, the answers, the words
+  and the portraits travel in envelopes only the addressed phone can open. Signed delivery receipts
+  are separate, unencrypted frames.
 - **Message one person directly.** Same sealing, without the room around it.
 - **Let other phones carry your message.** A phone that hears traffic for somebody else keeps it and
   offers it again later, within a hop budget, a lifetime and a queue size. Delivery is still not
@@ -46,38 +47,44 @@ fixing it. It is fixed now.
 - Membership decides who may send, read or acknowledge. An invitation that has not been accepted,
   and a member who has left or been removed, can do none of the three. Leaving purges queued bodies
   that were waiting to be sent.
-- There is no weaker fallback. If the other phone has not proved a post-quantum key, sending fails
-  and says so; it never quietly sends something breakable.
-- Queues left behind by older builds are migrated or dropped, so a plaintext private body written
-  before the upgrade is never offered to the air again.
+- There is no weaker fallback. If the other phone has not supplied an authenticated ML-KEM
+  capability, sending fails and says so; it never quietly falls back to plaintext or v1.
+- Legacy private `B|` plaintext and classical pending queue entries are dropped during upgrade, so a
+  plaintext private body written before the upgrade is never offered to the air again.
 
 ## Quantum-resistant confidentiality
 
 Message content is protected with a **hybrid** key exchange: the classical P-256 ECDH that Sidle
 already used, combined with **ML-KEM-768**, the key-encapsulation standard from NIST FIPS 203. The
 two shared secrets are mixed with HKDF-SHA256 into an AES-256-GCM key, and every message carries a
-fresh ephemeral key and a fresh ML-KEM encapsulation. An attacker has to break both halves to read
-the message.
+fresh ephemeral key and a fresh ML-KEM encapsulation. For a v2 envelope sealed to authentic recipient
+keys, recovering its plaintext is designed to require defeating both cryptographic components.
 
 What that does and does not mean:
 
-- **Confidentiality** is post-quantum: traffic recorded today should stay closed to a future
-  quantum computer, as far as the ML-KEM-768 parameters hold.
-- **Authenticity is not.** Signatures are still classical ECDSA. A future quantum adversary could,
-  in principle, forge a message; it could not read one.
-- **Metadata is visible.** Identity hashes, message ids, timings, sizes, room identifiers and the
-  fact that two phones are talking are all in the clear. Sidle protects what you said, not that you
-  said it.
-- **There is no forward secrecy.** Envelopes are sealed to long-term keys, so a phone's keys plus a
-  recording of its traffic would open that traffic.
-- **Nobody has audited this.** "Hybrid post-quantum" is a design claim backed by test vectors and
-  protocol tests, not by an independent review.
+- **New message confidentiality is hybrid.** Correctly sealed v2 traffic is intended to remain
+  confidential if either P-256 ECDH or ML-KEM-768 remains secure. This is not a guarantee of
+  "quantum-proof" security.
+- **Authenticity is not post-quantum.** Signatures and key-capability announcements still use
+  classical ECDSA. A future adversary able to forge ECDSA could impersonate a sender or substitute a
+  future capability bundle; correctly sealed recordings are not thereby decrypted, but active key
+  substitution could compromise future conversations.
+- **Metadata is visible.** Envelope identity hashes, message ids, timings, sizes, KEM key ids and
+  the fact that two phones are talking are in the clear. Private room ids and bodies are encrypted;
+  open and named-room ids and bodies are not. Sidle does not provide metadata anonymity.
+- **There is no forward secrecy or post-compromise security.** The recipient's ML-KEM key is static.
+  Recorded traffic plus both relevant recipient private keys can open that traffic while those keys
+  remain available.
+- **Nothing historical is retroactively protected.** Old private `B|` bodies were plaintext, and v1
+  P-256-only ciphertext remains vulnerable to harvest-now-decrypt-later attacks.
+- **Nobody has audited this.** "Hybrid post-quantum confidentiality" describes the design and its
+  known-answer/protocol tests, not an independent security review.
 
 ## What travels in the clear
 
 | Traffic | Who can read it | What is still visible |
 | --- | --- | --- |
-| Private chat, direct messages, membership controls, portrait requests and pieces | Only the two phones | Identity hashes, message ids, times, sizes, the room id, the shape of the exchange |
+| Private chat, direct messages, membership controls, portrait requests and pieces | The sender and addressed phone | Envelope sender/recipient identity hashes, message ids, times, sizes, KEM key id and the shape of the exchange |
 | Nearby and named-room messages | Anyone in range, and any phone carrying them | Author, room, time, message id and the text |
 | Receipts and key announcements | Anyone in range | A message id was delivered, and whose keys belong to whom |
 | Discovery | Anyone in range | Identity hashes, timing, rough distance, declared interests |
@@ -86,15 +93,16 @@ Your display name and portrait digest are not broadcast: they travel sealed to e
 already knows you, which is why a stranger sees a hash rather than a name.
 
 An identity is the SHA-256 hash of a phone's public key, so two phones can recognise each other
-without a registry — and a phone cannot claim an identity it does not hold the key for. It also means
-Sidle is **not anonymous**. A name is only ever what its owner signed.
+without a registry. Signed messages and capabilities cannot authenticate as that identity without
+the corresponding key; relayed discovery cells are only unauthenticated observations. This also
+means Sidle is **not anonymous**. A name is only ever what its owner signed.
 
 ## On your phone
 
-- The identity key and the app's state file are encrypted with AES-GCM under a non-exportable
-  Android Keystore wrapping key. The identity key is generated in software, so it is protected as
-  data rather than by hardware; the post-quantum private key sits inside the same encrypted state
-  and is never exported anywhere.
+- The software P-256 identity key, the 64-byte ML-KEM generation seed and the app's state JSON are
+  encrypted with AES-GCM under non-exportable Android Keystore wrapping keys. The P-256 private key
+  and KEM seed are stored in the encrypted vault, separately from the encrypted app-state JSON;
+  neither private key is claimed to be hardware-generated or included in a manual export.
 - Portrait JPEGs are ordinary app-private files. They are not separately encrypted.
 - Settings and crash diagnostics live outside the encrypted state file.
 - Android cloud backup and device extraction are disabled for app data. A manual export is still
@@ -104,12 +112,26 @@ Sidle is **not anonymous**. A name is only ever what its owner signed.
   their traffic; it does not recall anything, and it does not touch rooms shared with other people.
 - The driving guard reads speed, never coordinates.
 
+## Upgrade and compatibility limits
+
+Old apps ignore the new `Q|` capability frames and reject v2 envelopes, so old endpoints cannot read
+them and old relays do not forward them. Rolling back to an old queue parser may also delete queued
+v2 entries. Upgraded endpoints and relays are therefore both needed; historical traffic cannot be
+protected after the fact.
+
 ## Limits worth knowing before you rely on it
 
 Delivery is best effort. A phone out of range for longer than a message lives (three days) never
 receives it. Rooms are open, so treat anything said in one as public in principle. Two phones that
 pass each other once may never meet again. The radio is Bluetooth: tens of metres, walls, battery
 savers and the other phone's screen being off all matter.
+
+Hybrid messages are much larger on the radio. A minimal v2 envelope and a signed capability
+announcement are each roughly 2 KiB on the wire; at the default 20-byte GATT write payload, either
+can take about 100 writes. Discovery and capability frames are currently emitted every cycle, and
+per-cycle queue selection is item-count-based rather than MTU/byte/write-budgeted. Low-MTU delivery,
+15-second sync-timeout pressure, fragmentation, physical BLE interoperability and multi-device
+lifecycle behavior remain unverified.
 
 ## Building and checking
 
@@ -130,8 +152,12 @@ of hardware and of Android itself. Those live in an optional on-device smoke scr
 ./selftest.sh          # with a phone attached over adb
 ```
 
-Each scenario in that script now also runs at build time against a real controller, so a regression
-shows up in CI rather than in a manual run across a desk.
+The protocol flows from that script also have JVM/loopback coverage, but those tests do not
+reproduce a real Android Keystore, camera, JPEG decoder or physical BLE radio.
+
+The recorded verification for this revision is **340/340 core checks**, **110/110 app tests**, and a
+successful clean offline minified release build. No physical device or emulator was attached, so the
+on-device checks were not run.
 
 ## Requirements
 
