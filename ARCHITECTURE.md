@@ -4,12 +4,9 @@ Sidle is a messaging app for phones that meet in the same place. Every line trav
 over Bluetooth and Wi-Fi, because there is no server, no account and no registry. The person you
 talk to is a key, and nothing else in the system can speak for them.
 
-This document is the root of the architecture. It states the model, the vocabulary and the rules
-that the code, the Android app and the public site must all obey. It describes the system as it is
-meant to be, not the system as it is today. Each rule is numbered so a test, a review comment or
-another document can cite it.
-
-Sub-documents specify one part in more detail and may not contradict this one.
+This document is the root of the architecture: the model, the vocabulary and the rules the code, the
+Android app and the public site obey. Every rule is normative and numbered, so a test, a review or a
+sub-document can cite it. Sub-documents specify one part more precisely and never contradict this one.
 
 ## 1. The model
 
@@ -45,10 +42,10 @@ membership, delivery — is inferred from messages that arrived.
 
 A phone accepts a line, checks that it is well formed and within its size limit, and then establishes
 who wrote it. A private message carries its author's public key, so a stranger can write to this phone
-and be verified on arrival. A public message carries no key, because a room is not a place to
-introduce yourself: it is read only from authors this phone can already verify, and that is what makes
-the membership of a room honest. A line that fails any check is dropped, never shown and never
-carried, and the failure is logged once rather than per copy.
+and be verified on arrival. A public message carries no key: it is read only from authors this phone
+can already verify, which makes the room's membership a record of who actually wrote. A line that
+fails any check is dropped, never shown and never carried, and the failure is logged once rather than
+per copy.
 
 ```mermaid
 flowchart TD
@@ -66,8 +63,8 @@ flowchart TD
 ```
 
 **I1 · Verification comes before everything.** No message is stored, shown, acknowledged or carried
-before its author's key, its signature and its addressee have been checked. Ordering is exactly the
-diagram above; nothing may be reordered to make an early path faster.
+before its author's key, its signature and its addressee have been checked. The order is the diagram
+above, without exception.
 
 **I2 · Every line is signed by its author** with the key that hashes to the author's id. Relaying
 never rewrites a signature, so a carried message is still its author's message.
@@ -161,7 +158,7 @@ dropping them, and is local and silent. Nothing about the decision is sent.
 
 **I20 · A reply is the only acknowledgement that exists.** The sender learns that a message arrived
 when the other person writes back, and in no other way. A first message and a reply may cross, in
-which case each side simply stores what it received: there is nothing to reconcile and no id to
+which case each side stores what it received: there is nothing to reconcile and no id to
 contest.
 
 **I21 · Revoking a private chat means blocking the person.** There is nothing to tear down, because
@@ -172,8 +169,7 @@ same holds in reverse, and no notification is sent either way.
 only content is that another message was seen. After sending, the only evidence a sender has is
 seeing that person in range, and presence pings are unaffected by this rule.
 
-**I23 · The room never becomes a private chat and a private chat never becomes the room.** Moving a
-conversation between them is copying by hand, which is what it looks like.
+**I23 · The room never becomes a private chat and a private chat never becomes the room.**
 
 ## 6. Confidentiality, and what a later compromise can open
 
@@ -182,7 +178,7 @@ AES-256-GCM key for the message body, and the sender signs the whole envelope wi
 A future quantum computer breaks the ECDH and the KEM together, which is why both are used.
 
 Authenticity is classical: signatures are ECDSA on P-256. A message is confidential against a quantum
-adversary today; it is not yet authentic against one, and no amount of encapsulation changes that.
+adversary today and not authentic against one; encapsulation does not change that.
 
 **I24 · The identity key signs and never decrypts.** It is the one key that must live for the life of
 the id, so it is kept out of the path that opens message bodies: nothing is ever sealed to it, and a
@@ -197,10 +193,9 @@ is minted once a day and is kept only for the message lifetime of three days plu
 generations exist at any moment and no more. When a generation is dropped, its private half is erased,
 and nothing on that phone can ever open that traffic again.
 
-**I27 · Forward secrecy means exactly that, and it is bounded by the message lifetime.** A phone
-captured today opens messages from the last three days and nothing older, because the keys for
-anything older no longer exist anywhere. Confidentiality of past traffic does not depend on the phone
-staying out of an adversary's hands.
+**I27 · Forward secrecy is bounded by the message lifetime.** A phone captured today opens messages
+from the last three days and nothing older, because the keys for anything older no longer exist
+anywhere. Past traffic stays confidential after the phone is lost.
 
 ```mermaid
 flowchart LR
@@ -227,9 +222,9 @@ given, so the same inputs are testable without a device.
 ## 7. Getting a line across
 
 Messages travel phone to phone over Bluetooth and Wi-Fi. A phone carries a line it did not write for a
-hop or two, so a message can cross a room where the sender is out of range of the recipient. That is a
-convenience, not a guarantee: a line is carried within fixed limits on hops, age and queue, and then
-dropped. Delivery is never promised, never confirmed and never retried on the sender's behalf.
+hop or two, so a message can cross a room where the sender is out of range of the recipient. A line is
+carried within fixed limits on hops, age and queue, and dropped beyond them. Delivery is never
+promised, never confirmed and never retried on the sender's behalf.
 
 **I30 · Store-and-forward, bounded.** A carried line is relayed only within the hop, age and queue
 limits in the table below, and is dropped past them. No queue on any phone grows without a bound.
@@ -238,7 +233,7 @@ limits in the table below, and is dropped past them. No queue on any phone grows
 reinstall begins empty.
 
 **I32 · Every collection a phone keeps is bounded and evicts by policy**, never by growth. A limit that
-is reached evicts, because an evicting store degrades and an unbounded one dies.
+is reached evicts.
 
 **I33 · One stateful seam per capability.** Storage, radio, clock, randomness and the vault each sit
 behind an interface that the stateless rules depend on, so a rule can be tested by substituting the
