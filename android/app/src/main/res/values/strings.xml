@@ -122,7 +122,7 @@ Messages are signed on this phone, queued for the nearby mesh, and relayed by ot
     <string name="roster_out_of_range">" \u00b7 out of range"</string>
     <string name="roster_note">In range means this phone could hear them in the last three minutes. People move, so this changes.</string>
     <string name="you">You</string>
-    <!-- The room roster: who decided to be here, and who this phone can hear at this moment. -->
+    <!-- Invitations awaiting an answer. -->
     <string name="invited_heading">Invited, not yet answered</string>
     <string name="left_heading">Left</string>
     <string name="rename_room">Rename this room</string>
@@ -161,7 +161,7 @@ Messages are signed on this phone, queued for the nearby mesh, and relayed by ot
     <string name="backup_restored">Restored %1$s.</string>
     <string name="backup_restore_failed">That file is not a Sidle backup.</string>
     <string name="turn_off">Turn off</string>
-    <!-- 1.7.0: one person's sheet, portraits, and groups kept on this phone. -->
+    <!-- Peer details, portraits, and groups kept on this phone. -->
     <string name="select_people">Select</string>
     <plurals name="selection_count">
         <item quantity="one">%1$d person selected</item>
@@ -186,23 +186,12 @@ Messages are signed on this phone, queued for the nearby mesh, and relayed by ot
     <string name="info_about">Info about %1$s</string>
     <string name="chat">Chat</string>
     <string name="chat_with">Chat with %1$s</string>
-    <string name="peer_hash">Identity %1$s</string>
-    <string name="peer_verified">Name signed by this identity</string>
     <string name="peer_interests_heading">Interests</string>
     <string name="peer_interests_unknown">Nothing heard about this person yet. Interests travel only over a direct connection, so this fills in after you have met nearby.</string>
     <string name="peer_interests_shared">%1$s · you share this</string>
-    <string name="peer_no_photo">No photo published.</string>
-    <string name="peer_photo_offered">A photo is published. It is not sent until asked for.</string>
-    <string name="peer_photo_here">Photo already on this phone.</string>
-    <!-- The count the noun agrees with is the total, which is what the quantity picks. -->
-    <plurals name="peer_photo_arriving">
-        <item quantity="one">Arriving: %1$d of %2$d piece.</item>
-        <item quantity="other">Arriving: %1$d of %2$d pieces.</item>
-    </plurals>
     <string name="peer_request_photo">Ask for photo</string>
     <string name="peer_send_photo">Send my photo</string>
     <string name="peer_not_now">Not now</string>
-    <string name="peer_asked_photo">This person asked for your photo.</string>
     <string name="peer_block">Block</string>
 
     <string name="groups_heading">Groups on this phone</string>

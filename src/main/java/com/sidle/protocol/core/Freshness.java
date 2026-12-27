@@ -2,9 +2,6 @@ package com.sidle.protocol.core;
 
 /** Immutable freshness snapshot evaluated against an injected clock reading. */
 public final class Freshness {
-    public static final long STALE_THRESHOLD_MILLIS =
-            StalenessThreshold.STALE_THRESHOLD_MILLIS;
-
     private final long observedAtMillis;
     private final long evaluatedAtMillis;
     private final long ageMillis;
@@ -33,16 +30,8 @@ public final class Freshness {
         return observedAtMillis;
     }
 
-    public long evaluatedAtMillis() {
-        return evaluatedAtMillis;
-    }
-
     public long ageMillis() {
         return ageMillis;
-    }
-
-    public long thresholdMillis() {
-        return threshold.millis();
     }
 
     public boolean isStale() {

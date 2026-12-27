@@ -112,7 +112,6 @@ public final class RoomRecord {
         return new RoomRecord(chat, createdAtMillis, namedAtMillis, inviterId);
     }
 
-    /** Rebuilds a private chat from stored parts, for blobs written before rooms had a kind. */
     /**
      * Rebuilds a record from stored parts, which is only ever done through the core's rules.
      *

@@ -25,8 +25,8 @@ import java.util.List;
  * <p>There is no image decoder in the core, and that is the point of most of these tests: a photo is
  * refused for being too wide before a single pixel is looked at, a piece is refused for disagreeing with
  * the digest it carries, and an inbox that assembles the wrong bytes says so instead of storing them. The
- * last test puts the whole thing through the simulated network from 1.6.0 with a quarter of the frames
- * lost, because "it reassembles" and "it reassembles after a lossy link" are different claims.
+ * last test puts the whole thing through the simulated network with a quarter of the frames lost,
+ * because "it reassembles" and "it reassembles after a lossy link" are different claims.
  */
 public final class PhotoTests {
 
@@ -195,6 +195,7 @@ public final class PhotoTests {
         assertFalse(request.isExpired(10_000L));
         assertFalse(request.isExpired(10_000L + PhotoRequest.EXPIRY_MILLIS - 1L));
         assertTrue(request.isExpired(10_000L + PhotoRequest.EXPIRY_MILLIS));
+        assertTrue(request.isExpired(9_999L), "a backwards clock fails closed");
     }
 
     private static void aRequestRefusesAFutureInstantBelowZero() {
@@ -313,7 +314,7 @@ public final class PhotoTests {
         PhotoChunk lie = PhotoChunk.decode(rawChunk(digest, 1, pieces.size() + 1, new byte[]{7}));
         assertEquals(PhotoInbox.Outcome.REFUSED, inbox.accept(PEER, lie, 1_001L));
         assertEquals(0, inbox.pendingCount());
-        assertEquals(-1, inbox.progress(PEER, digest));
+        assertEquals(-1, inbox.receivedPieces(PEER, digest));
     }
 
     private static void theSameIndexWithDifferentBytesIsRefused() {
@@ -339,7 +340,7 @@ public final class PhotoTests {
         assertEquals(PhotoInbox.Outcome.PARTIAL,
                 inbox.accept(PEER, piece, 1_000L + 3L * PhotoInbox.TTL_MILLIS));
         assertEquals(1, inbox.pendingCount(), "the old transfer was forgotten, the new one is in flight");
-        assertEquals(33, inbox.progress(PEER, digest));
+        assertEquals(1, inbox.receivedPieces(PEER, digest));
     }
 
     private static void aTransferSaysHowManyPiecesItIsMadeOf() {
@@ -403,16 +404,19 @@ public final class PhotoTests {
         byte[] photo = jpeg(400, 400, 4096);
         List<PhotoChunk> pieces = PhotoChunk.plan(photo);
         PhotoInbox inbox = new PhotoInbox();
-        assertEquals(-1, inbox.progress(PEER, pieces.get(0).digest()));
+        assertEquals(-1, inbox.receivedPieces(PEER, pieces.get(0).digest()));
         inbox.accept(PEER, pieces.get(0), 1_000L);
-        assertEquals(25, inbox.progress(PEER, pieces.get(0).digest()));
+        assertEquals(1, inbox.receivedPieces(PEER, pieces.get(0).digest()));
+        inbox.accept(PEER, pieces.get(1), 1_001L);
+        assertEquals(2, inbox.receivedPieces(PEER, pieces.get(0).digest()));
+        assertEquals(pieces.size(), inbox.total(PEER, pieces.get(0).digest()));
         inbox.forget(PEER, pieces.get(0).digest());
-        assertEquals(-1, inbox.progress(PEER, pieces.get(0).digest()));
+        assertEquals(-1, inbox.receivedPieces(PEER, pieces.get(0).digest()));
     }
 
     /**
-     * The whole pipeline through the 1.6.0 network: four pieces in ten are dropped at schedule time, the
-     * receiver keeps what arrived, and a second pass over the missing indices completes the photo.
+     * The lossy-link pipeline: four pieces in ten are dropped at schedule time, the receiver keeps
+     * what arrived, and a second pass over the missing indices completes the photo.
      */
     private static void aPhotoSurvivesALossyLinkWhenTheMissingPiecesAreSentAgain() {
         final byte[] photo = jpeg(900, 700, 30_000);

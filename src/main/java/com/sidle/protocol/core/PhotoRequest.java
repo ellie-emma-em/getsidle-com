@@ -80,7 +80,7 @@ public final class PhotoRequest {
 
     /** True once the question is too old to answer, including when the clock moved backwards. */
     public boolean isExpired(long nowMillis) {
-        return nowMillis - requestedAtMillis >= EXPIRY_MILLIS;
+        return nowMillis < requestedAtMillis || nowMillis - requestedAtMillis >= EXPIRY_MILLIS;
     }
 
     public String encode() {

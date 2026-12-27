@@ -1,134 +1,148 @@
 # Sidle
 
-Sidle is an offline messenger for Android. Phones find each other over Bluetooth Low Energy and
-carry each other's traffic, so a conversation works with no internet, no account and no server.
-The app does not even request the `INTERNET` permission.
+Sidle is an offline messenger for Android. Phones discover one another over Bluetooth Low Energy
+and carry each other's traffic, with no account, server or internet connection. The app does not
+request the `INTERNET` permission.
 
-This repository holds three things that must agree with each other:
+The repository contains three parts:
 
-- `src/main/java` — the portable protocol core. Pure Java, no Android imports, no dependencies.
-- `android/` — the app: BLE radio, encrypted local store, screens, foreground service.
-- `docs/` — the website, published at <https://getsidle.com>.
+- `src/main/java` — the portable protocol core: pure Java, no Android imports and no dependencies.
+- `android/` — the BLE transport, Android adapters, Keystore-backed storage and user interface.
+- `docs/` — the website published at <https://getsidle.com>.
 
-[ARCHITECTURE.md](ARCHITECTURE.md) states the message-passing requirements once. Where the code,
-the app or the site disagrees with it, the code, the app or the site is what changes.
+[ARCHITECTURE.md](ARCHITECTURE.md) is the authoritative message-passing specification. One
+requirement is deliberately called out here because it is not yet implemented: **R15 hybrid
+post-quantum direct-message confidentiality is not available.** Current direct messages and
+portrait transfers use classical P-256 ECDH, HKDF-SHA256 and AES-256-GCM.
 
 ## What it does
 
-- **Nearby** — the open room every phone in range is already in. Walk up, read, write.
-- **Rooms** — named channels any number of people may join and leave. A room has no key: a line
-  everybody is meant to read costs one line. Instead the author signs the room, the message id,
-  the time and the body, so a carrier can drop a line or pass it on but cannot change a word or
-  put words in somebody else's mouth. A line whose signature does not fit the author's key is
-  refused, not shown.
-- **Private chats** — exactly two people, sealed end to end with ephemeral P-256 ECDH, HKDF and
-  AES-256-GCM, and signed. Blocking somebody ends the conversation on your phone: their frames
-  were already refused before decryption; now the chat, its transcript and anything of theirs
-  still queued go too, and unblocking is a door, not an undo.
-- **Carrying** — managed flooding with duplicate suppression. A line leaves its author with three
-  forwards to spend; each carrier spends one, passes it on once, and stops offering it at zero.
-  Carrying is not reading: a phone that has never met the author still owes the line to the air.
-  Envelopes, queued lines and forwarding all share one lifetime of three days.
-- **Receipts** — signed, like everything else. A delivered private message says who confirmed it.
-- **Names and portraits** — a phone's identity is the SHA-256 of its public key. A name is shown
-  only where its signature was checked against the key learned from that phone directly. A
-  portrait is sent only after you ask for it and its owner says yes, in sealed pieces that must
-  match the digest the name frame promised.
-- **Local controls** — block, hide a room, save a group of people as a named list that never goes
-  on the air, and export a backup through the system file picker. The identity key never leaves
-  the phone.
+- **Nearby** — an open room for phones in range. Room traffic is signed but not encrypted.
+- **Rooms** — named, open-membership channels. One signed broadcast serves the whole room rather
+  than one encrypted copy per member. The signature covers the room, message id, author, time and
+  body. A line from an unknown author can be carried but is not shown; a bad signature is refused.
+- **Private chats** — person-to-person messages sealed with ephemeral P-256 ECDH, HKDF-SHA256 and
+  AES-256-GCM, and signed by the sender. Blocking someone ends direct rooms involving that peer,
+  removes direct-message history and queued envelopes involving them, and refuses their incoming
+  frames. Unblocking does not restore what was removed.
+- **Store and forward** — valid traffic is flooded with duplicate suppression, a three-hop limit
+  and a three-day lifetime. Each relay decrements the forwarding count once; its pending copy may
+  then be offered repeatedly until a receipt arrives or it expires. Bounded queues evict oldest
+  entries first when their count or byte budget is exceeded.
+- **Receipts** — signed confirmations identify who received a message. A private-chat receipt
+  counts only when it comes from the envelope's recipient.
+- **Names and portraits** — identity is the SHA-256 hash of the phone's public key. A display name
+  is trusted only after its signature is checked against the directly learned key. A portrait is
+  sent only after the recipient requests it and its owner approves; sealed pieces must match the
+  digest announced by that profile and the completed JPEG is digest-checked before use.
+- **Local controls** — block a person, hide a member's messages in one room, and keep named lists
+  of people locally. User-initiated backup uses the system file picker. The backup is plain JSON,
+  not encrypted by Sidle, and contains readable conversations and peer public keys. It excludes
+  the private identity key and transient queued envelopes.
 
 ## Build and verify
 
-The core needs a JDK and nothing else (JDK 17 is used; the compiler targets Java 8):
+The core needs only a JDK. JDK 17 is used for development; `build.sh` compiles with `--release 8`.
 
 ```sh
-./build.sh                 # compiles core + tests, runs the suite, writes build/sidle-core.jar
-./apptest.sh               # the app's own tests on the JVM, under JUnit 4 and Robolectric
-./selftest.sh [serial]     # debug build on a device or emulator: the cases a JVM cannot run
+./build.sh                 # core + tests; writes build/sidle-core.jar
+./apptest.sh               # Android app tests on the JVM
+./selftest.sh [serial]     # debug-only cases on an attached Android device or emulator
 ```
 
-`build.sh` also enforces the portability rules: no device imports in the core, no core `Frame`
-type, no engine call to `Radio.onSend`. Its report lands in `build/test-report.txt`.
+`build.sh` enforces the portability boundaries: no device/framework imports in production core
+sources, no core `Frame` type, and no send call from the immutable gossip engine to `Radio`. Its
+report is written to `build/test-report.txt`.
 
-The suites currently stand at **344 core tests** and **67 app tests**, plus seven on-device
-cases (keystore signing and unwrapping, real JPEG decoding, the store through its encrypted
-blob, and two controllers talking over a loopback radio).
+Verification for this working tree:
 
-The core suite includes a deterministic mesh simulation in `src/test/java/com/sidle/protocol/sim/`:
-a virtual clock, a network with directed links, range, delay, loss and partitions, the real engine
-behind the real transport, and invariants checked after every run — no frame delivered twice, no
-delivery log walking backwards, no dead radio holding frames. Relaying and the three-minute range
-timeout are executed rather than argued.
+- **310 core checks passed**, including the portability gates.
+- **80 app JUnit tests passed** under JUnit 4.13.2 and Robolectric 4.14.1.
+- `assembleRelease` completed with Android lint, R8 and resource shrinking.
+- Seven debug-only Android-runtime cases are defined under `android/app/src/debug/`; they were not
+  run in this verification and are excluded from release builds.
+
+The core suite includes a deterministic mesh simulation with a virtual clock, directed links,
+range, delay, loss and partitions. It runs the real gossip engine and checks invariants such as
+duplicate suppression, monotonic delivery logs and forwarding behavior. This is simulation, not
+proof of behavior on physical Bluetooth stacks.
 
 ## Layout
 
 ```text
 src/main/java/com/sidle/protocol/
-├── extension/   Radio, Encryption, Motion, Geolocation, Interest, Battery contracts
-└── core/        immutable values, pure rules, gossip engine, codecs, adapters, metrics
+├── extension/   Radio, Battery, Geolocation, Interest, InterestStore and Motion contracts
+└── core/        values, rules, gossip, persistence models and radio transport
 
 src/test/java/com/sidle/protocol/
-├── test/        dependency-free unit and integration tests
-└── sim/         the simulated mesh
+├── core/        test-side FrameCodec and InMemoryRadio helpers
+├── test/        dependency-free unit and integration checks
+└── sim/         deterministic simulated mesh
 
-android/app/src/main/    the application
+android/app/src/main/    application and production Android adapters
 android/app/src/test/    JVM tests for the app layer
-android/app/src/debug/   the on-device self-test; never in a release build
+android/app/src/debug/   debug-only self-test and loopback radio; never in release builds
 
-docs/                    the site
+docs/                    website
 ```
 
-Protocol values and rule transitions are immutable; `RadioTransport` and `InMemoryRadio` are the
-deliberately stateful adapters at the edge. The core sources are compiled straight into the app
-module, so there is exactly one implementation of the protocol.
+Core message/value types and gossip-rule transitions are immutable. Stateful concerns are explicit:
+for example, `RadioTransport` flushes pending `Cell`s to an injected `Radio`, while `PhotoInbox`
+and `PhotoIndex` manage transfer/cache state. `FrameCodec` and `InMemoryRadio` belong to tests and
+simulation, not the production core. The Android module compiles the same core source directory
+directly, so app and core tests do not use divergent protocol copies.
 
-## Load-bearing boundaries
+## Core boundaries
 
 ### Radio
 
 ```java
 void onReceive(Object frame);
 void onSend(Object frame);
-Object onTransmit(Object frame);       // null = not measured
-Object onReceiveDelayMs(Object frame); // null = unsupported
 boolean isAvailable();
 ```
 
-`Cell` is the gossip unit; there is no `Frame` class. The immutable engine never calls
-`Radio.onSend`: `RadioTransport` receives a `Cell`, replaces its engine snapshot, and later flushes
+`Cell` is the gossip unit; there is no `Frame` class. `MeshGossipProtocol` never calls
+`Radio.onSend`: `RadioTransport` receives cells, replaces its engine snapshot and later flushes
 `outgoingFrames()` through the injected radio.
 
-`Cell.toString()` and `FrameCodec.encodeToString(cell)` are identical, and the codec also converts
-to and from a five-field map: `identity`, `observedAtMillis`, `distance`, `relaySender`,
-`relayNonce`. Relay metadata travels inside the `Cell`, so sender+nonce loop prevention survives
-encoding and hops. Origin cells use nonce `0`; relayed cells use positive, increasing nonces.
+`Cell.toString()` is the readable representation round-tripped by the test-side `FrameCodec`. The
+codec also handles a five-field map containing `identity`, `observedAtMillis`, `distance`,
+`relaySender` and `relayNonce`. Relay metadata stays inside the `Cell`, preserving sender+nonce
+loop prevention across encoding and hops. Origin cells use nonce `0`; relayed cells use positive,
+increasing nonces.
 
 ### Privacy and proximity
 
-- Raw identity inputs are SHA-256 hashed immediately and not retained; only `identityHash()` is
-  exposed in values, logs and wire payloads.
-- No coordinates and no exact measured distance are stored in a `Cell` or emitted by its codec.
-- `Distance` owns the boundaries: NEAR `<50`, MEDIUM `50–99`, FAR `100–499`, BOTHERSOME `>=500` m.
-- Unknown or non-NEAR local proximity fails closed in the engine.
+- Raw identity inputs are SHA-256 hashed immediately; values expose identity hashes rather than
+  retaining the original input.
+- A `Cell` contains neither coordinates nor an exact measured distance.
+- `Distance` owns the proximity boundaries: NEAR `<50`, MEDIUM `50–99`, FAR `100–499`, and
+  BOTHERSOME `>=500` metres.
+- Unknown or non-NEAR local proximity fails closed in the gossip engine.
 
-### Motion, freshness, battery
+### Motion, freshness and battery
 
-- `SpeedDetector` owns the injected driving threshold (default 15 m/s); `SelfGating` does not trust
-  the device's boolean driving hint. While DRIVING, messaging, relaying and interest updates stop;
-  local discovery and freshness may still be recorded.
-- Freshness age is clamped to zero for future timestamps and is stale when `age >= threshold`.
-- `BatteryMetrics` starts no timer, scan, thread or polling loop: idle cost is exactly zero.
+- `SpeedDetector` owns the injected driving threshold (15 m/s by default); `SelfGating` does not
+  trust a device's boolean driving hint. While driving, messaging, relaying and interest updates
+  stop, while local discovery and freshness observations may continue.
+- Freshness age is clamped to zero for future timestamps and is stale at `age >= threshold`.
+- `AndroidBattery` reads battery telemetry on demand and starts no timer or polling loop itself.
+  This is not a claim that BLE scanning or the app has zero idle energy cost.
 
-## The app
+## Android application
 
-`android/` is the installable application: BLE transport, Keystore-backed identity, encrypted
-store-and-forward messaging, a foreground service and a driving guard. `MeshController` reaches the
-radio, the clock and the photo folder through `MeshRadio`, `Time` and `PhotoFiles`, which is what
-lets two controllers run in one process under test. Build, signing, permissions and the security
-model are described in [android/README.md](android/README.md).
+`android/` contains the installable app: BLE GATT transport, Keystore-backed identity and encrypted
+local state, store-and-forward queues, portrait files, a foreground service and the driving guard.
+`MeshController` reaches the radio, clock and portrait storage through `MeshRadio`, `Time` and
+`PhotoFiles`, allowing two controllers to run together under test without physical Bluetooth.
+
+The app has no runtime library dependencies or AndroidX runtime. Build, signing, permissions,
+storage limits and the security model are documented in [android/README.md](android/README.md).
 
 ## What is not proven
 
-The suites prove the rules, and the emulator proves the app starts and draws. Two phones finding
-each other over real Bluetooth, and a message crossing a real third phone, still need a field test.
+JVM tests and simulation do not prove real two-phone discovery/GATT sync or delivery, third-phone
+store-and-forward, reconnect and MTU behavior on vendor Bluetooth stacks, field battery use, or OEM
+background-service behavior. Those require physical-device testing. The classical cryptography
+also does not satisfy the architecture's unimplemented R15 post-quantum confidentiality target.

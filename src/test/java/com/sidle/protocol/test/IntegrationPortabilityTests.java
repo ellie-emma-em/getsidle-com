@@ -1,6 +1,5 @@
 package com.sidle.protocol.test;
 
-import com.sidle.protocol.core.Beacon;
 import com.sidle.protocol.core.BucketedDistance;
 import com.sidle.protocol.core.Cell;
 import com.sidle.protocol.core.Distance;
@@ -12,8 +11,6 @@ import com.sidle.protocol.core.Interest;
 import com.sidle.protocol.core.InterestMatcher;
 import com.sidle.protocol.core.InterestSet;
 import com.sidle.protocol.core.MeshGossipProtocol;
-import com.sidle.protocol.core.Message;
-import com.sidle.protocol.core.MessageBuffer;
 import com.sidle.protocol.core.Node;
 import com.sidle.protocol.core.SelfGating;
 import com.sidle.protocol.core.SpeedDetector;
@@ -72,11 +69,11 @@ final class IntegrationPortabilityTests {
 
         test("Pure core classes have no mutable instance fields", () -> {
             Class<?>[] pureTypes = new Class<?>[] {
-                    Identity.class, Interest.class, InterestSet.class, Beacon.class, Message.class,
+                    Identity.class, Interest.class, InterestSet.class,
                     Node.class, Cell.class, Freshness.class, StalenessThreshold.class,
                     FreshnessCalculator.class, Distance.class, BucketedDistance.class,
                     InterestMatcher.class, SpeedDetector.class, SelfGating.class,
-                    MeshGossipProtocol.class, FrameCodec.class, MessageBuffer.class
+                    MeshGossipProtocol.class, FrameCodec.class
             };
             for (Class<?> type : pureTypes) {
                 for (Field field : type.getDeclaredFields()) {

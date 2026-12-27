@@ -1,19 +1,16 @@
 package com.sidle.protocol.test;
 
-import com.sidle.protocol.core.DeliveryLedger;
 import com.sidle.protocol.core.GroupChat;
-import com.sidle.protocol.core.GroupId;
 import com.sidle.protocol.core.Identity;
 import com.sidle.protocol.core.OpenRoom;
 import com.sidle.protocol.core.Presence;
 import com.sidle.protocol.core.RangeWatch;
 import com.sidle.protocol.core.VisibilityRules;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-/** The open room: its wire message, its audience, its presence markers, and receipt restore. */
+/** The open room: membership by range, presence markers, and restorable snapshots. */
 public final class RoomFlowTests {
     private static final long T0 = 1_700_000_000_000L;
 
@@ -23,7 +20,7 @@ public final class RoomFlowTests {
     public static void register() {
         openRoomTests();
         markerTests();
-        receiptRestoreTests();
+        presenceSnapshotTests();
     }
 
     private static Identity who(String seed) {
@@ -181,44 +178,7 @@ public final class RoomFlowTests {
                 });
     }
 
-    private static void receiptRestoreTests() {
-        Harness.test("a ledger rebuilt from stored facts reports the same count as the live one",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity a = who("a");
-                        Identity b = who("b");
-                        Identity c = who("c");
-                        DeliveryLedger live = DeliveryLedger.empty()
-                                .track("m1", Arrays.asList(a, b, c))
-                                .withReceipt("m1", a, T0)
-                                .withReceipt("m1", c, T0 + 5L);
-                        DeliveryLedger restored = DeliveryLedger.restored("m1",
-                                Arrays.asList(a, b, c), Arrays.asList(a, c));
-                        Harness.assertEquals(live.counter("m1"), restored.counter("m1"));
-                        Harness.assertEquals(live.receivers("m1"), restored.receivers("m1"));
-                        Harness.assertEquals(live.awaiting("m1"), restored.awaiting("m1"));
-                        Harness.assertEquals("2 of 3", restored.counter("m1"));
-                    }
-                });
-        Harness.test("a restored receipt for somebody outside the audience is still ignored",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        DeliveryLedger restored = DeliveryLedger.restored("m1",
-                                Collections.singletonList(who("a")),
-                                Collections.singletonList(who("stranger")));
-                        Harness.assertEquals(0, restored.receivedCount("m1"));
-                        Harness.assertFalse(restored.isFullyReceived("m1"));
-                    }
-                });
-        Harness.test("a message with no audience is complete the moment it is restored",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        DeliveryLedger restored = DeliveryLedger.restored("m1",
-                                Collections.<Identity>emptyList(), null);
-                        Harness.assertEquals("0 of 0", restored.counter("m1"));
-                        Harness.assertTrue(restored.isFullyReceived("m1"));
-                    }
-                });
+    private static void presenceSnapshotTests() {
         Harness.test("presence snapshots expose their members so a room can be rebuilt",
                 new Harness.CheckedRunnable() {
                     public void run() {
@@ -229,14 +189,5 @@ public final class RoomFlowTests {
                                 RangeWatch.empty().presenceOf(a, T0).sinceMillis());
                     }
                 });
-    }
-
-    private static void expectIllegalArgument(Runnable body) {
-        try {
-            body.run();
-        } catch (IllegalArgumentException expected) {
-            return;
-        }
-        throw new AssertionError("Expected IllegalArgumentException");
     }
 }

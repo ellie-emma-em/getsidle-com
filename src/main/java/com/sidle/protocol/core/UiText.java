@@ -143,34 +143,6 @@ public final class UiText {
         return "sent";
     }
 
-    /** "delivered 2 of 5" -- somebody confirmed, so the message is not merely queued. */
-    public static String confirmed(String counter) {
-        String tally = counter == null || counter.isEmpty() ? "" : " " + counter;
-        return "delivered" + tally;
-    }
-
-    /** "sent 0 of 5" -- the message left this phone and nobody has said so yet. */
-    public static String unconfirmed(String counter) {
-        String tally = counter == null || counter.isEmpty() ? "" : " " + counter;
-        return "sent" + tally;
-    }
-
-    /**
-     * The one sentence behind a room tally. Being unconfirmed is not an accusation: a phone that is out of
-     * range, or one that has hidden this room, cannot answer, and the sheet says which case it might be.
-     */
-    public static String receiptsSummary(int received, int expected) {
-        int expectedCount = Math.max(0, expected);
-        int receivedCount = Math.max(0, Math.min(received, expectedCount));
-        if (expectedCount == 0) {
-            return "This message has no recipients on this phone yet.";
-        }
-        if (expectedCount == 1) {
-            return receivedCount + " of 1 phone has confirmed this message.";
-        }
-        return receivedCount + " of " + expectedCount + " phones have confirmed this message.";
-    }
-
     /**
      * The sentence a screen reader says for a whole row, so that a person using TalkBack hears the same
      * facts a sighted person reads instead of a bare name.

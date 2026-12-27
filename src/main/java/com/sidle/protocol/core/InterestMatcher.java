@@ -27,11 +27,4 @@ public final class InterestMatcher {
         return Collections.unmodifiableSet(
                 new LinkedHashSet<String>(new ArrayList<String>(sorted)));
     }
-
-    public Set<String> match(InterestSet local, Beacon observed) {
-        if (observed == null) {
-            throw new NullPointerException("observed");
-        }
-        return match(local, observed.interests());
-    }
 }

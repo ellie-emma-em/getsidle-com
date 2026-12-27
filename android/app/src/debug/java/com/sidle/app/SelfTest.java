@@ -2,15 +2,11 @@ package com.sidle.app;
 
 import android.content.Context;
 import android.graphics.BitmapFactory;
-import android.util.Base64;
 import android.util.Log;
 
 import com.sidle.protocol.core.PeerProfile;
 import com.sidle.protocol.core.PhotoMeta;
 import com.sidle.protocol.core.Time;
-
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -26,10 +22,10 @@ import java.util.List;
  * The checks that need a real Android runtime, run on the phone itself.
  *
  * <p>Three things could never be proved by the portable suite: that the keystore signs and later
- * unwraps, that a real camera JPEG becomes a portrait this mesh will carry, and that the store
- * written by an older release still reads. Those need {@code AndroidKeyStore}, {@code BitmapFactory}
- * and {@code SharedPreferences}, so they run here, on a device or an emulator, driven by
- * {@code selftest.sh}.
+ * unwraps, that a real camera JPEG becomes a portrait this mesh will carry, and that current local
+ * state survives an encrypted save and reload. Those need {@code AndroidKeyStore},
+ * {@code BitmapFactory} and {@code SharedPreferences}, so they run here, on a device or an emulator,
+ * driven by {@code selftest.sh}.
  *
  * <p>The two-phone flows are here for the same reason: a controller needs a {@link Context}, a
  * keystore and a store, so two of them in one process is the closest thing to two handsets that

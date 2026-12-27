@@ -1,16 +1,13 @@
 package com.sidle.protocol.test;
 
-import com.sidle.protocol.core.Beacon;
 import com.sidle.protocol.core.BucketedDistance;
 import com.sidle.protocol.core.Distance;
 import com.sidle.protocol.core.Freshness;
 import com.sidle.protocol.core.FreshnessCalculator;
 import com.sidle.protocol.core.Identity;
-import com.sidle.protocol.core.InMemoryRadio;
 import com.sidle.protocol.core.Interest;
 import com.sidle.protocol.core.InterestMatcher;
 import com.sidle.protocol.core.InterestSet;
-import com.sidle.protocol.core.Message;
 import com.sidle.protocol.core.StalenessThreshold;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -53,28 +50,12 @@ final class FreshnessDistanceInterestTests {
             assertTrue(custom.calculate(9_000L).isStale());
         });
 
-        test("FreshnessCalculator accepts every Task 02 timestamp shape", () -> {
+        test("FreshnessCalculator reads a Cell timestamp", () -> {
             FakeTime time = new FakeTime(5_000L);
             FreshnessCalculator calculator = new FreshnessCalculator(time);
             Identity identity = id("timestamps");
             assertEquals(Long.valueOf(1_000L), Long.valueOf(
-                    calculator.from(origin(identity, 4_000L)).ageMillis()));
-            assertEquals(Long.valueOf(1_000L), Long.valueOf(calculator.from(
-                    new Beacon(identity, 4_000L, BucketedDistance.NEAR)).ageMillis()));
-            assertEquals(Long.valueOf(1_000L), Long.valueOf(calculator.from(
-                    new Message(identity, 4_000L, "body")).ageMillis()));
-        });
-
-        test("Receive delay telemetry is optional and has no idle polling", () -> {
-            FakeTime time = new FakeTime(1_000L);
-            FreshnessCalculator calculator = new FreshnessCalculator(time);
-            InMemoryRadio radio = new InMemoryRadio();
-            assertEquals(null, calculator.receiveDelayMillis(radio, null));
-            radio.setReceiveDelayMs(Integer.valueOf(25));
-            assertEquals(Long.valueOf(25L), calculator.receiveDelayMillis(radio, null));
-            radio.setReceiveDelayMs("unsupported");
-            assertThrows(IllegalArgumentException.class,
-                    () -> calculator.receiveDelayMillis(radio, null));
+                    calculator.calculate(origin(identity, 4_000L).observedAtMillis()).ageMillis()));
         });
 
         test("Distance boundaries are NEAR MEDIUM FAR BOTHERSOME", () -> {
@@ -115,8 +96,6 @@ final class FreshnessDistanceInterestTests {
                     Arrays.asList("alpha", "zeta"))), matches);
             assertEquals(Arrays.asList("alpha", "zeta"), new ArrayList<String>(matches));
             assertThrows(UnsupportedOperationException.class, () -> matches.add("no"));
-            Beacon beacon = new Beacon(id("matcher"), 1L, BucketedDistance.NEAR, observed);
-            assertEquals(matches, new InterestMatcher().match(local, beacon));
         });
 
         test("InterestMatcher empty cases are deterministic", () -> {

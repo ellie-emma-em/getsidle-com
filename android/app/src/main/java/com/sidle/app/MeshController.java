@@ -9,29 +9,34 @@ import android.util.Log;
 
 import com.sidle.protocol.core.AffinityGroup;
 import com.sidle.protocol.core.BucketedDistance;
+import com.sidle.protocol.core.BucketedRssi;
 import com.sidle.protocol.core.BulkInvite;
 import com.sidle.protocol.core.Cell;
-import com.sidle.protocol.core.DeliveryLedger;
+import com.sidle.protocol.core.Envelope;
 import com.sidle.protocol.core.GroupChat;
 import com.sidle.protocol.core.GroupId;
 import com.sidle.protocol.core.Identity;
-import com.sidle.protocol.core.InviteLedger;
 import com.sidle.protocol.core.InterestMatcher;
 import com.sidle.protocol.core.InterestSet;
+import com.sidle.protocol.core.InviteLedger;
 import com.sidle.protocol.core.MeshGossipProtocol;
+import com.sidle.protocol.core.MessageRecord;
 import com.sidle.protocol.core.NearbyView;
 import com.sidle.protocol.core.Node;
+import com.sidle.protocol.core.OpenRoom;
+import com.sidle.protocol.core.PeerProfile;
 import com.sidle.protocol.core.PhotoChunk;
 import com.sidle.protocol.core.PhotoInbox;
 import com.sidle.protocol.core.PhotoMeta;
 import com.sidle.protocol.core.PhotoRequest;
-import com.sidle.protocol.core.OpenRoom;
+import com.sidle.protocol.core.Profile;
 import com.sidle.protocol.core.RadioTransport;
 import com.sidle.protocol.core.RangeWatch;
 import com.sidle.protocol.core.RoomDirectory;
-import com.sidle.protocol.core.FloodPolicy;
 import com.sidle.protocol.core.RoomFrame;
 import com.sidle.protocol.core.RoomLine;
+import com.sidle.protocol.core.RoomRecord;
+import com.sidle.protocol.core.RoomRoster;
 import com.sidle.protocol.core.SelfGating;
 import com.sidle.protocol.core.SpeedDetector;
 import com.sidle.protocol.core.Time;
@@ -39,11 +44,10 @@ import com.sidle.protocol.core.VisibilityRules;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -52,13 +56,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import com.sidle.protocol.core.Envelope;
-import com.sidle.protocol.core.MessageRecord;
-import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.Profile;
-import com.sidle.protocol.core.RoomRecord;
-import com.sidle.protocol.core.RoomRoster;
-import com.sidle.protocol.core.BucketedRssi;
 
 /**
  * Coordinates the immutable gossip core, the BLE transport, local encrypted storage, motion
@@ -92,7 +89,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     /** Clock seam: production reads the wall clock, the self-test moves it. */
     private final Time clock;
     private final BucketedRssi geolocation = new BucketedRssi();
-    /** Room key material comes from here and nowhere else; a predictable key is no key. */
+    /** Random identifiers for rooms and local groups; predictable identifiers are avoidable. */
     private final SecureRandom random = new SecureRandom();
     private final SpeedDetector speedDetector = new SpeedDetector();
     private final MotionMonitor motionMonitor;
@@ -149,7 +146,13 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
      * <p>Asking is not consent. A request is remembered so the person can be told, and the photo only
      * leaves the phone when they say so.
      */
-    private final LinkedHashMap<String, PhotoRequest> photoRequests =
+    private final LinkedHashMap<String, PhotoRequest> incomingPhotoRequests =
+            new LinkedHashMap<String, PhotoRequest>();
+    /**
+     * Portraits this phone has asked other people for. Chunks are accepted only while the matching
+     * request is live, and only for the digest that request named.
+     */
+    private final LinkedHashMap<String, PhotoRequest> outgoingPhotoRequests =
             new LinkedHashMap<String, PhotoRequest>();
     private final Runnable presenceTick = new Runnable() {
         @Override
@@ -314,10 +317,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         return status;
     }
 
-    public synchronized String lastEvent() {
-        return events.isEmpty() ? "" : events.get(events.size() - 1);
-    }
-
     public synchronized List<String> recentEvents() {
         return Collections.unmodifiableList(new ArrayList<String>(events));
     }
@@ -336,10 +335,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
 
     public synchronized Set<String> localInterests() {
         return store.interests();
-    }
-
-    public synchronized InterestSet localInterestSet() {
-        return InterestSet.fromKeys(store.interests(), now());
     }
 
     public synchronized void addInterest(String key) {
@@ -490,10 +485,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         return bytes;
     }
 
-    public synchronized boolean hasPhoto(String digest) {
-        return store.hasPhoto(digest);
-    }
-
     /**
      * Publishes a photo, which means signing it into this phone's profile.
      *
@@ -555,9 +546,9 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     /**
      * Asks one peer for the photo its profile names.
      *
-     * <p>A request is a sealed envelope addressed to that phone, so it is delivered and acknowledged like
-     * any other frame and costs nothing when the peer is out of range. Nothing is broadcast: a photo is
-     * fetched by asking the person who has it.
+     * <p>A request is a sealed envelope addressed to that phone, so it waits in the bounded direct-message
+     * queue and is acknowledged like any other control frame. Nothing is broadcast: a photo is fetched by
+     * asking the person who has it.
      */
     public synchronized void requestPhoto(String peerId) {
         PeerProfile profile = store.profile(peerId);
@@ -578,22 +569,28 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             return;
         }
         long now = now();
-        if (store.sendFrame(peerId, PhotoRequest.of(digest, now).encode(), now) == null) {
+        PhotoRequest request = PhotoRequest.of(digest, now);
+        if (store.sendFrame(peerId, request.encode(), now) == null) {
             throw new IllegalStateException("Could not ask right now. Try again when that phone is closer.");
         }
+        outgoingPhotoRequests.put(peerId, request);
         addEvent("Asked " + shortId(peerId) + " for their photo");
         notifyState();
     }
 
     /** True when this peer has asked for this phone's photo and has not been answered. */
     public synchronized boolean photoRequestPending(String peerId) {
-        PhotoRequest request = photoRequests.get(peerId);
-        return request != null && !request.isExpired(now());
+        PhotoRequest request = incomingPhotoRequests.get(peerId);
+        if (request != null && request.isExpired(now())) {
+            incomingPhotoRequests.remove(peerId);
+            request = null;
+        }
+        return request != null;
     }
 
     /** Answers "no" to a request by forgetting it. Nothing is sent, so the asker learns nothing. */
     public synchronized void declinePhotoRequest(String peerId) {
-        if (photoRequests.remove(peerId) != null) {
+        if (incomingPhotoRequests.remove(peerId) != null) {
             addEvent("Did not send your photo to " + shortId(peerId));
             notifyState();
         }
@@ -602,19 +599,26 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     /**
      * Sends this phone's photo to one peer, in pieces.
      *
-     * <p>Called when the person says yes. The first pieces are handed over at once and the rest follow a
-     * few per radio cycle, because the store's outbox is smaller than a portrait.
+     * <p>Called only to answer a live request for the photo currently published here. The first pieces
+     * are handed over at once and the rest follow a few per radio cycle, because the store's outbox is
+     * smaller than a portrait.
      */
     public synchronized void sendPhotoTo(String peerId) {
+        long now = now();
         String digest = myPhotoDigest();
+        PhotoRequest request = incomingPhotoRequests.get(peerId);
+        if (request == null || request.isExpired(now)) {
+            incomingPhotoRequests.remove(peerId);
+            throw new IllegalStateException("Ask them to request your photo first");
+        }
+        if (!request.digest().equals(digest)) {
+            incomingPhotoRequests.remove(peerId);
+            throw new IllegalStateException("They asked for an older photo. Ask them to request again.");
+        }
         byte[] bytes = digest.isEmpty() ? null : photoFiles.load(digest);
         if (bytes == null) {
+            incomingPhotoRequests.remove(peerId);
             throw new IllegalStateException("This phone has no photo to send");
-        }
-        PhotoRequest request = photoRequests.get(peerId);
-        if (request != null && !request.isExpired(now())
-                && !request.digest().equals(digest)) {
-            throw new IllegalStateException("They asked for an older photo. Ask them to request again.");
         }
         if (store.profile(peerId) == null || !store.profile(peerId).hasPublicKey()) {
             throw new IllegalStateException("Sidle has no key for that phone yet");
@@ -624,24 +628,13 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             throw new IllegalStateException("That photo cannot be sent");
         }
         photoOutbox.put(peerId, new PhotoOut(digest, pieces));
-        photoRequests.remove(peerId);
-        pumpPhotoOutbox(now(), PHOTO_PIECES_PER_SYNC);
+        incomingPhotoRequests.remove(peerId);
+        pumpPhotoOutbox(now, PHOTO_PIECES_PER_SYNC);
         addEvent("Sending your photo to " + shortId(peerId) + " in " + pieces.size() + " piece(s)");
         if (online) {
             ble.requestSync();
         }
         notifyState();
-    }
-
-    /** How many pieces of a photo are still waiting to be handed over for one peer. */
-    public synchronized int photoPiecesQueued(String peerId) {
-        PhotoOut out = photoOutbox.get(peerId);
-        return out == null ? 0 : out.chunks.size() - out.next;
-    }
-
-    public synchronized int photoPiecesTotal(String peerId) {
-        PhotoOut out = photoOutbox.get(peerId);
-        return out == null ? 0 : out.chunks.size();
     }
 
     /** How many pieces of one peer's photo have arrived, and how many there will be. */
@@ -650,8 +643,8 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         if (profile == null || profile.photoDigest().isEmpty()) {
             return 0;
         }
-        // progress answers -1 when nothing is in flight; to a screen that is zero pieces, not minus one.
-        return Math.max(0, photoInbox.progress(peerId, profile.photoDigest()));
+        // The inbox answers -1 when nothing is in flight; a waiting screen shows zero instead.
+        return Math.max(0, photoInbox.receivedPieces(peerId, profile.photoDigest()));
     }
 
     public synchronized int photoIncomingTotal(String peerId) {
@@ -667,10 +660,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     /** The groups this phone keeps, in the order they were made. */
     public synchronized List<AffinityGroup> affinityGroups() {
         return store.groups();
-    }
-
-    public synchronized AffinityGroup affinityGroup(String groupId) {
-        return store.group(groupId);
     }
 
     /**
@@ -689,36 +678,12 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         return group.id();
     }
 
-    public synchronized void renameAffinityGroup(String groupId, String name) {
-        AffinityGroup group = requireGroup(groupId);
-        store.putGroup(group.renamed(name));
-        addEvent("Renamed a group to " + Profile.cleanName(name));
-        notifyState();
-    }
-
     public synchronized void removeAffinityGroup(String groupId) {
         AffinityGroup group = store.group(groupId);
         if (store.removeGroup(groupId)) {
             addEvent("Removed the group " + (group == null ? "?" : group.name()));
             notifyState();
         }
-    }
-
-    public synchronized void addToAffinityGroup(String groupId, String peerId) {
-        AffinityGroup group = requireGroup(groupId);
-        if (!validId(peerId) || peerId.equals(vault.identityHash())) {
-            throw new IllegalArgumentException("A group member is another phone's identity hash");
-        }
-        store.putGroup(group.withMember(peerId));
-        addEvent("Added " + shortId(peerId) + " to " + group.name());
-        notifyState();
-    }
-
-    public synchronized void removeFromAffinityGroup(String groupId, String peerId) {
-        AffinityGroup group = requireGroup(groupId);
-        store.putGroup(group.withoutMember(peerId));
-        addEvent("Took " + shortId(peerId) + " out of " + group.name());
-        notifyState();
     }
 
     /**
@@ -1237,6 +1202,10 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             // Blocking ends the direct-message conversation, not just future frames: the private
             // chat, its transcript and anything of theirs still queued all go.
             store.endDirectChatWith(peerId);
+            incomingPhotoRequests.remove(peerId);
+            outgoingPhotoRequests.remove(peerId);
+            photoOutbox.remove(peerId);
+            photoInbox.forgetPeer(peerId);
             addEvent("Blocked " + shortId(peerId) + ", conversation ended");
             notifyState();
         }
@@ -1279,14 +1248,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     // as lost rather than refused: the sender may offer it again, and the invitee may still accept
     // the old one. A lost frame is not a decision, so nothing is thrown away on either side.
 
-    public synchronized boolean invitePending(String roomId, String peerId) {
-        long sentAt = store.inviteSentAt(roomId, peerId);
-        if (sentAt <= 0L) {
-            return false;
-        }
-        return now() - sentAt < InviteLedger.PENDING_TTL_MS;
-    }
-
     public synchronized boolean inviteExpired(String roomId, String peerId) {
         long sentAt = store.inviteSentAt(roomId, peerId);
         if (sentAt <= 0L) {
@@ -1318,26 +1279,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         return room == null ? "that room" : room.title();
     }
 
-    /** How many other phones are accepted members, whether or not they are reachable right now. */
-    public synchronized int roomAudienceSize(String roomId) {
-        RoomRecord room = store.room(roomId);
-        if (room == null) {
-            return 0;
-        }
-        int others = 0;
-        for (String member : room.joinedIds()) {
-            if (!member.equals(vault.identityHash())) {
-                others++;
-            }
-        }
-        return others;
-    }
-
-    /**
-     * Members other than this phone whose public key this phone holds, which is exactly the set a
-     * message from here could reach. A member whose key is missing is still in the room — being
-     * unreachable is not being absent — but it cannot be spoken to until the two phones meet.
-     */
     /**
      * Who is in a room, with the ones this phone can hear at this moment marked.
      *
@@ -1383,22 +1324,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     public synchronized int peopleInRange() {
         return OpenRoom.peopleInRange(watch, VisibilityRules.none(), vault.identity(),
                 now());
-    }
-
-    /** Who a room message reached, counted by the core from the facts the store kept. */
-    public synchronized DeliveryLedger receiptsFor(MessageRecord message) {
-        if (message == null) {
-            return DeliveryLedger.empty();
-        }
-        ArrayList<Identity> audience = new ArrayList<Identity>(message.audience().size());
-        for (String member : message.audience()) {
-            audience.add(Identity.fromIdentityHash(member));
-        }
-        ArrayList<Identity> receivers = new ArrayList<Identity>(message.receivers().size());
-        for (String member : message.receivers()) {
-            receivers.add(Identity.fromIdentityHash(member));
-        }
-        return DeliveryLedger.restored(message.id(), audience, receivers);
     }
 
     /**
@@ -1695,7 +1620,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             while (out.next < out.chunks.size() && released < room) {
                 PhotoChunk piece = out.chunks.get(out.next);
                 if (store.sendFrame(entry.getKey(), piece.encode(), now) == null) {
-                    // The store's outbox is full for now. The rest waits for the next cycle rather than
+                    // The store could not queue this piece. The rest waits for the next cycle rather than
                     // being dropped: a photo that silently loses its middle is worse than a slow photo.
                     break;
                 }
@@ -1820,7 +1745,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             return;
         }
         sawPeer(acker, now);
-        if (store.applyReceipt(wireId, acker, now)) {
+        if (store.applyReceipt(wireId, acker)) {
             addEvent("Receipt from " + displayName(acker));
         }
     }
@@ -1855,7 +1780,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             addEvent("Ignored an unreadable room line");
             return;
         }
-        int queuedBefore = store.broadcastCount();
         LocalStore.Received received = store.receiveRoomLine(line, now);
         String author = line.author();
         if (received.kind == LocalStore.Received.MESSAGE) {
@@ -1876,7 +1800,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             // next line from them be read.
             sawPeer(author, now);
             publishProfileTo(author, now);
-            addEvent((store.broadcastCount() > queuedBefore ? "Carried" : "Heard, too old to carry")
+            addEvent((received.carried ? "Carried" : "Heard, but did not carry")
                     + " a signed line from " + shortId(author) + ", whose key is not here yet");
             return;
         }
@@ -1885,8 +1809,8 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             return;
         }
         if (received.kind == LocalStore.Received.FOREIGN) {
-            addEvent("Carried a line in " + roomTitleOf(line.room().value())
-                    + " without reading it");
+            addEvent((received.carried ? "Carried" : "Did not carry") + " a line in "
+                    + roomTitleOf(line.room().value()) + " without reading it");
             return;
         }
         if (received.kind == LocalStore.Received.BLOCKED) {
@@ -1931,21 +1855,8 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             handlePhotoFrame(sender, received.photoText, now);
             return;
         }
-        if (received.kind == LocalStore.Received.STRANGER) {
-            // A room line from a phone whose key this phone does not hold: never believed, and
-            // carried only if it still has forwards left, which the store has already decided.
-            addEvent("Heard a signed line from " + shortId(sender) + ", whose key is not here yet");
-            return;
-        }
-        if (received.kind == LocalStore.Received.FORGED) {
-            addEvent("Refused a line signed as " + shortId(sender) + ": the signature did not fit");
-            return;
-        }
-        if (received.kind == LocalStore.Received.FOREIGN) {
-            return;
-        }
-        if (received.kind == LocalStore.Received.RELAYED) {
-            addEvent("Relayed encrypted envelope");
+        if (received.kind == LocalStore.Received.RELAYED && received.carried) {
+            addEvent("Queued an encrypted envelope for another hop");
         }
     }
 
@@ -1977,7 +1888,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                 addEvent(shortId(senderId) + " asked for a photo this phone no longer publishes");
                 return;
             }
-            photoRequests.put(senderId, request);
+            incomingPhotoRequests.put(senderId, request);
             addEvent(shortId(senderId) + " asked for your photo");
             notifyState();
             return;
@@ -1989,12 +1900,35 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             addEvent("Ignored a malformed photo piece from " + shortId(senderId));
             return;
         }
+        PhotoRequest requested = outgoingPhotoRequests.get(senderId);
+        if (requested == null || requested.isExpired(now)) {
+            if (requested != null) {
+                outgoingPhotoRequests.remove(senderId);
+            }
+            photoInbox.forget(senderId, piece.digest());
+            addEvent("Refused an unrequested or expired photo piece from " + shortId(senderId));
+            return;
+        }
+        PeerProfile senderProfile = store.profile(senderId);
+        if (!requested.digest().equals(piece.digest()) || senderProfile == null
+                || !piece.digest().equals(senderProfile.photoDigest())) {
+            photoInbox.forget(senderId, piece.digest());
+            if (senderProfile == null || !requested.digest().equals(senderProfile.photoDigest())) {
+                outgoingPhotoRequests.remove(senderId);
+                photoInbox.forget(senderId, requested.digest());
+            }
+            addEvent("Refused a photo piece from " + shortId(senderId)
+                    + ": it was not the announced photo this phone requested");
+            return;
+        }
         if (store.hasPhoto(piece.digest())) {
+            outgoingPhotoRequests.remove(senderId);
             photoInbox.forget(senderId, piece.digest());
             return;
         }
         PhotoInbox.Outcome outcome = photoInbox.accept(senderId, piece, now);
         if (outcome == PhotoInbox.Outcome.COMPLETE) {
+            outgoingPhotoRequests.remove(senderId);
             byte[] bytes = photoInbox.completedBytes();
             PhotoMeta meta = photoInbox.completedMeta();
             photoInbox.forget(senderId, piece.digest());

@@ -79,6 +79,7 @@ public final class ConversationRulesTest {
                 LocalStore.Received.STRANGER, received.kind);
         assertNull("and nothing is shown", received.message);
         assertEquals("but the line is owed to the air", 1, store.broadcastCount());
+        assertTrue(received.carried);
         assertTrue("this phone is not in that room, so no transcript appears",
                 store.messagesIn(GroupId.fromSeed("gate").value()).isEmpty());
     }
@@ -99,6 +100,7 @@ public final class ConversationRulesTest {
                 T0 + FloodPolicy.MAX_AGE_MILLIS + 1000L);
         assertEquals(LocalStore.Received.STRANGER, received.kind);
         assertEquals("too old to forward, so nothing is owed", 0, store.broadcastCount());
+        assertFalse(received.carried);
     }
 
     @Test

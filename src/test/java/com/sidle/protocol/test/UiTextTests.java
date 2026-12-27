@@ -16,9 +16,8 @@ import java.util.LinkedHashSet;
  *
  * <p>Every one of these strings is read by somebody deciding whether to trust a stranger, so the checks are
  * not about prettiness: a count of one must not say "interests", a missing battery reading must not say
- * "0%", a tally must not claim more confirmations than there were recipients, and the sentence a screen
- * reader says must carry the same facts as the pixels -- including the word "relayed", which is the
- * difference between having heard a phone and having heard about it.
+ * "0%", and the sentence a screen reader says must carry the same facts as the pixels -- including the word
+ * "relayed", which is the difference between having heard a phone and having heard about it.
  */
 public final class UiTextTests {
 
@@ -56,12 +55,6 @@ public final class UiTextTests {
         batteryPrintsZeroMinutesRatherThanDroppingTheBracket();
 
         deliveryWordCoversQueuedDeliveredAndSent();
-        confirmedAndUnconfirmedKeepTheirTally();
-        confirmedAndUnconfirmedDoNotPrintADanglingSpace();
-        receiptsSummaryAgreesWithOnePhoneOrMany();
-        receiptsSummaryNeverClaimsMoreThanItExpected();
-        receiptsSummaryNeverClaimsFewerThanNone();
-        receiptsSummarySaysSoWhenThereAreNoRecipients();
 
         rowDescriptionReadsTitleThenMetaThenShared();
         rowDescriptionReplacesMiddotsWithCommas();
@@ -259,52 +252,6 @@ public final class UiTextTests {
             assertEquals("delivered", UiText.deliveryWord(MessageRecord.STATE_DELIVERED));
             assertEquals("sent", UiText.deliveryWord("SOMETHING_ELSE"));
             assertEquals("sent", UiText.deliveryWord(null));
-        });
-    }
-
-    private static void confirmedAndUnconfirmedKeepTheirTally() {
-        test("ui text: the tally follows the word it belongs to", () -> {
-            assertEquals("delivered 2 of 5", UiText.confirmed("2 of 5"));
-            assertEquals("sent 0 of 5", UiText.unconfirmed("0 of 5"));
-        });
-    }
-
-    private static void confirmedAndUnconfirmedDoNotPrintADanglingSpace() {
-        test("ui text: no tally means no trailing space", () -> {
-            assertEquals("delivered", UiText.confirmed(""));
-            assertEquals("sent", UiText.unconfirmed(null));
-        });
-    }
-
-    private static void receiptsSummaryAgreesWithOnePhoneOrMany() {
-        test("ui text: one recipient gets a singular verb", () -> {
-            assertEquals("1 of 1 phone has confirmed this message.",
-                    UiText.receiptsSummary(1, 1));
-            assertEquals("0 of 1 phone has confirmed this message.",
-                    UiText.receiptsSummary(0, 1));
-            assertEquals("2 of 3 phones have confirmed this message.",
-                    UiText.receiptsSummary(2, 3));
-        });
-    }
-
-    private static void receiptsSummaryNeverClaimsMoreThanItExpected() {
-        test("ui text: four confirmations out of three recipients is still three", () -> {
-            assertEquals("3 of 3 phones have confirmed this message.",
-                    UiText.receiptsSummary(4, 3));
-        });
-    }
-
-    private static void receiptsSummaryNeverClaimsFewerThanNone() {
-        test("ui text: a negative count reads as none", () -> {
-            assertEquals("0 of 4 phones have confirmed this message.",
-                    UiText.receiptsSummary(-1, 4));
-        });
-    }
-
-    private static void receiptsSummarySaysSoWhenThereAreNoRecipients() {
-        test("ui text: a message with no recipients says so instead of dividing by zero", () -> {
-            assertEquals("This message has no recipients on this phone yet.",
-                    UiText.receiptsSummary(0, 0));
         });
     }
 

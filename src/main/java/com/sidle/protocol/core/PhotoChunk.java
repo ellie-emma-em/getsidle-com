@@ -126,10 +126,6 @@ public final class PhotoChunk {
         return digest;
     }
 
-    public String transfer() {
-        return transfer;
-    }
-
     public int index() {
         return index;
     }

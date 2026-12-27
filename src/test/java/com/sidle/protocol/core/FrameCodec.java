@@ -3,7 +3,7 @@ package com.sidle.protocol.core;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Pure Cell codec. The canonical string form is exactly Cell.toString(). */
+/** Test and simulation codec for Cell maps and Cell's readable string form. */
 public final class FrameCodec {
     private static final String IDENTITY = "identity";
     private static final String OBSERVED_AT = "observedAtMillis";

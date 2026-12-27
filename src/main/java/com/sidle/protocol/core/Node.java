@@ -23,21 +23,12 @@ public final class Node {
         return interests;
     }
 
-    /** Alias that makes the peer-record intent explicit at call sites. */
-    public InterestSet interestSet() {
-        return interests;
-    }
-
     public Freshness freshness() {
         return freshness;
     }
 
     public Node withInterests(InterestSet newInterests) {
         return new Node(identity, newInterests, freshness);
-    }
-
-    public Node withFreshness(Freshness newFreshness) {
-        return new Node(identity, interests, newFreshness);
     }
 
     @Override

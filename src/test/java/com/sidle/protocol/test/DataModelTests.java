@@ -1,13 +1,10 @@
 package com.sidle.protocol.test;
 
-import com.sidle.protocol.core.Beacon;
-import com.sidle.protocol.core.BucketedDistance;
 import com.sidle.protocol.core.Cell;
 import com.sidle.protocol.core.Freshness;
 import com.sidle.protocol.core.Identity;
 import com.sidle.protocol.core.Interest;
 import com.sidle.protocol.core.InterestSet;
-import com.sidle.protocol.core.Message;
 import com.sidle.protocol.core.Node;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -59,19 +56,10 @@ final class DataModelTests {
             assertEquals(InterestSet.fromKeys(setOf("b", "a"), 42L), set);
         });
 
-        test("Beacon Message and Cell remain distinct wire-shaped objects", () -> {
+        test("Cell exposes its origin without raw identity material", () -> {
             Identity sender = id("sender");
-            InterestSet interests = InterestSet.of(new Interest("java", 5L));
-            Beacon beacon = new Beacon(sender, 50L, BucketedDistance.NEAR, interests);
-            Message message = new Message(sender, 60L, "hello");
             Cell cell = origin(sender, 70L);
-            assertEquals(sender, beacon.sender());
-            assertEquals(interests, beacon.interests());
-            assertEquals("hello", message.body());
-            assertEquals(Long.valueOf(60L), Long.valueOf(message.observedAtMillis()));
             assertEquals(sender, cell.identity());
-            assertTrue(beacon.toString().startsWith("Beacon(identity="));
-            assertTrue(message.toString().startsWith("Message(identity="));
             assertTrue(cell.toString().startsWith("Cell(identity="));
             assertFalse(cell.toString().contains("sender-own"));
         });
@@ -100,7 +88,7 @@ final class DataModelTests {
             Node changed = node.withInterests(interests);
             assertNotSame(node, changed);
             assertEquals(InterestSet.empty(), node.interests());
-            assertEquals(interests, changed.interestSet());
+            assertEquals(interests, changed.interests());
             assertEquals(freshness, changed.freshness());
         });
 

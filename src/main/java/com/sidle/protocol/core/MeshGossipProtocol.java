@@ -147,7 +147,7 @@ public final class MeshGossipProtocol {
                 selfGating, nextNodes, seenFrames, nextRelayNonce, outgoingFrames);
     }
 
-    /** Pending relay output for Task 08. The returned list is immutable. */
+    /** Pending relay output. The returned list is immutable. */
     public List<Cell> outgoingFrames() {
         return outgoingFrames;
     }
