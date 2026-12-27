@@ -172,5 +172,7 @@ they will scan. Nothing else, and notably not the internet.
 
 ## More
 
-[ARCHITECTURE.md](ARCHITECTURE.md) describes how the pieces fit, what each requirement means, and
-where the remaining limits are.
+[ARCHITECTURE.md](ARCHITECTURE.md) describes the whole design in one place: the shape of the system,
+how a message travels, what a private chat guarantees, what is bounded, and what is deliberately not
+promised. [CONFORMANCE.md](CONFORMANCE.md) is the precise record behind it: each requirement, each
+defect that was found and closed, and which test proves what.
