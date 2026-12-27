@@ -76,7 +76,7 @@ rejection repeated for the same reason is logged once.
 
 **I5 · An id is the SHA-256 hash of the person's public key**, 64 hex characters, and the two are
 interchangeable: anyone holding the key can check that the id is right. An id needs no authority and no
-directory. Shorter forms are display only; 8 characters is what a screen shows.
+directory. Shorter forms are display only.
 
 **I6 · A key pair is created once and kept.** It is never replaced, rotated or reissued, and no protocol
 detects or announces a change of key. A reinstall is a new person with a new id: the new conversation
@@ -159,34 +159,34 @@ person in range.
 
 ## 6. Confidentiality
 
-A body is sealed with an ephemeral P-256 ECDH exchange and an ML-KEM-768 encapsulation feeding
-AES-256-GCM, and the sender signs the whole envelope. Both halves hold: confidentiality and
-authenticity are required against a quantum adversary, so a break of either algorithm alone is not
-enough to read a body or to forge a line.
+A body is sealed with hybrid key agreement, an ephemeral P-256 exchange and an ML-KEM-768 encapsulation
+feeding AES-256-GCM, so a quantum adversary who records traffic now cannot read it later. The sender
+signs the envelope, and authenticity is held to the same standard; the signature scheme is fixed in the
+crypto sub-document.
 
 The identity key signs and lives as long as the id. Bodies are sealed to a separate receive key that is
-minted daily and erased when it can no longer open anything, which is what makes past traffic
-unreadable after a phone is taken.
+minted on a fixed cadence and erased when it can no longer open anything, which is what makes past
+traffic unreadable after a phone is taken.
 
 **I24 · The identity key signs and never decrypts.** It is kept out of the path that opens bodies:
 nothing is ever sealed to it, and no body can be opened with it.
 
 **I25 · Bodies are sealed to a receive key that rotates.** Each person publishes signed receive keys, one
-generation at a time, so the key that opens today's traffic is not the key that opened last week's.
+generation at a time, so the key that opens a message is never the key that opened earlier traffic.
 
-**I26 · A receive key is destroyed when the messages it can open can no longer arrive.** A generation is
-minted once a day and kept for the message lifetime of three days plus clock skew, so four generations
-exist at any moment and no more. Dropping a generation erases its private half.
+**I26 · A receive key is destroyed when the messages it can open can no longer arrive.** Generations are
+minted on a fixed cadence and kept only for the message lifetime, so the number held is bounded by
+those two values. Dropping a generation erases its private half.
 
-**I27 · Forward secrecy is bounded by the message lifetime.** A phone captured today opens the last
-three days and nothing older, because the keys for anything older no longer exist anywhere.
+**I27 · Forward secrecy is bounded by the message lifetime.** A phone captured now opens only the
+traffic whose keys still exist on it, and nothing older, because those keys exist nowhere else.
 
 ```mermaid
 flowchart LR
     Identity["Identity key pair<br/>signs everything, opens nothing"]
-    Gen["Receive key, generation N<br/>minted once a day"]
+    Gen["Receive key, generation N<br/>minted on a fixed cadence"]
     Body["Message body<br/>sealed to generation N"]
-    Keep["Kept 3 days plus skew<br/>while its messages can still arrive"]
+    Keep["Kept for the message lifetime<br/>while its messages can still arrive"]
     Gone["Erased<br/>that traffic is unreadable forever"]
 
     Identity -->|"signs the announcement of"| Gen
@@ -204,23 +204,15 @@ A phone carries lines it did not write for a hop or two, so a message can cross 
 out of range of the recipient. Delivery is never promised, never confirmed and never retried on the
 sender's behalf.
 
-**I29 · Store-and-forward is bounded.** A carried line is relayed only within the hop, age and queue
-limits below, and is dropped past them.
+**I29 · Store-and-forward is bounded.** A carried line is relayed only within a fixed budget of hops, age
+and queue, and is dropped past it.
 
 **I30 · There is no server, no account and no directory.** A phone holds everything it knows, and a
 reinstall begins empty.
 
-**I31 · Every collection a phone keeps is bounded and evicts by policy**, never by growth.
-
-| Bound | Value |
-| --- | --- |
-| Hops a line may travel | 3 |
-| Age a line may reach | 3 days |
-| Message body | 3 KB |
-| Lines retained | 500 |
-| Private messages retained | 2000 per correspondent |
-| Receive key generations held | 4 (daily, 3 days plus skew) |
-| Blocked ids | 500 |
+**I31 · Every collection a phone keeps is bounded and evicts by policy**, never by growth. Lines, private
+messages per correspondent, receive key generations and blocked ids each have a fixed size, and each
+size is fixed by the sub-document that owns it.
 
 ## 8. Testability
 
