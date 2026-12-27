@@ -16,7 +16,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.sidle.protocol.core.DeliveryLedger;
 import com.sidle.protocol.core.Identity;
 
 import java.util.ArrayList;
@@ -285,20 +284,18 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
             int joined = room.joinedIds().size();
             String members = getResources().getQuantityString(R.plurals.room_members,
                     joined, joined);
-            // "3 members" and "2 members · encrypted" are different promises. The count does not
-            // decide which: the kind of conversation does.
-            // "encrypted" is a claim about a key that has been exchanged. An invitation nobody has
-            // answered yet has no key and one seat empty, so it says what is true: waiting.
-            setSubtitle(room.chat().sealed()
+            // "3 members" and "2 people · encrypted" are different promises. The count does not
+            // decide which: the kind of conversation does. A private chat is encrypted from the
+            // first line onwards, and an invitation nobody has answered says what is true: waiting.
+            setSubtitle(room.chat().isDirect()
                     ? getString(room.chat().joinedCount() < GroupChat.PRIVATE_CHAT_SIZE
                             ? R.string.dm_pending_suffix : R.string.dm_sealed_suffix, members)
                     : members);
-            int reachable = controller.roomReachableMembers(roomId);
-            canSend = room.isMember(selfId()) && reachable > 0;
+            // Who is in range is not a condition for speaking: a line is signed, offered once, and
+            // carried by whoever hears it, so it waits in the queue rather than being refused.
+            canSend = room.isMember(selfId());
             if (!room.isMember(selfId())) {
                 guard = getString(R.string.guard_not_member);
-            } else if (reachable == 0) {
-                guard = getString(R.string.guard_room_alone);
             } else if (!controller.isOnline()) {
                 guard = getString(R.string.guard_offline_queued);
             }
@@ -344,7 +341,7 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
             RoomRecord onScreen = privateRoom();
             String text = roomMode()
                     ? getString(openRoomMode() ? R.string.empty_room
-                            : onScreen != null && onScreen.chat().sealed()
+                            : onScreen != null && onScreen.chat().isDirect()
                                     ? R.string.empty_private_chat : R.string.empty_private_room)
                     : getString(R.string.empty_conversation);
             TextView empty = UiKit.text(this, text, 14f,
@@ -366,10 +363,8 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
             // Who said it is worth a line only where the room has more than one voice in it: in a
             // direct conversation the two sides of the screen already say who is who.
             String who = !outgoing && roomMode() ? controller.displayName(message.peerId()) : null;
-            View.OnClickListener onMeta = roomMode() && outgoing && !message.parts().isEmpty()
-                    ? view -> showReceipts(message) : null;
             messagesContainer.addView(UiKit.bubbleView(this, message.text(), outgoing, who,
-                    metaLabel(message), maxWidth, onMeta));
+                    metaLabel(message), maxWidth, null));
         }
         UiKit.scrollToEnd(scrollView);
     }
@@ -394,51 +389,7 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         if (message.incoming()) {
             return clock;
         }
-        if (roomMode() && !message.parts().isEmpty()) {
-            DeliveryLedger ledger = controller.receiptsFor(message);
-            String counter = ledger.counter(message.id());
-            String word = ledger.receivedCount(message.id()) > 0
-                    ? UiText.confirmed(counter) : UiText.unconfirmed(counter);
-            return word + " \u00b7 " + clock;
-        }
         return UiText.deliveryWord(message.state()) + " \u00b7 " + clock;
-    }
-
-    /**
-     * The sheet behind a receipt count: who confirmed, who has not, and why the difference is not
-     * an accusation. Tapping the count is the only way to see it, so it costs nothing to read.
-     */
-    private void showReceipts(MessageRecord message) {
-        DeliveryLedger ledger = controller.receiptsFor(message);
-        int expected = ledger.expectedCount(message.id());
-        int received = ledger.receivedCount(message.id());
-        StringBuilder text = new StringBuilder();
-        text.append(UiText.receiptsSummary(received, expected)).append('\n');
-        List<Identity> receivers = ledger.receivers(message.id());
-        if (!receivers.isEmpty()) {
-            text.append("\nConfirmed by\n");
-            for (Identity member : receivers) {
-                text.append("\u00b7 ").append(controller.displayName(member.identityHash()))
-                        .append('\n');
-            }
-        }
-        List<Identity> awaiting = ledger.awaiting(message.id());
-        if (!awaiting.isEmpty()) {
-            text.append("\nNot yet\n");
-            for (Identity member : awaiting) {
-                text.append("\u00b7 ").append(controller.displayName(member.identityHash()))
-                        .append('\n');
-            }
-        }
-        text.append("\nEach confirmation is signed by the phone that sent it and was addressed")
-                .append(" to that one copy only. A phone out of range has simply not answered.")
-                .append("\nThis copy went out before the message was written, so the count also")
-                .append(" shows that the sealed text was not opened by anyone else.");
-        new AlertDialog.Builder(this)
-                .setTitle("Delivery")
-                .setMessage(text.toString())
-                .setPositiveButton("Close", null)
-                .show();
     }
 
     /**
@@ -481,15 +432,15 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
             actions.add(getString(R.string.rename_room));
             // A private chat has one other seat, so there is nothing to offer once it is taken. A room
             // has no seats at all: welcoming somebody is always available, and it grants nothing.
-            boolean full = room.chat().sealed()
+            boolean full = room.chat().isDirect()
                     && room.joinedIds().size() + room.invitedIds().size()
                             >= GroupChat.PRIVATE_CHAT_SIZE;
             if (!full) {
                 actions.add(getString(R.string.invite_someone));
             }
-            if (room.chat().sealed() && room.joinedIds().size() > 1) {
-                // Removing somebody is a private-chat act: it changes who holds the key. A room has no
-                // key to take away, and anybody can walk back in, so blocking is the honest answer.
+            if (room.chat().isDirect() && room.joinedIds().size() > 1) {
+                // Removing somebody is a private-chat act: it ends the chat for both people. A room
+                // has nobody to remove, and anybody can walk back in, so blocking is the honest answer.
                 actions.add(getString(R.string.remove_member));
             }
             if (hiddableCount(room) > 0) {

@@ -87,12 +87,6 @@ public final class SelfTest {
                 test.storeRoundTrip();
             }
         });
-        test.run("store-reads-an-old-blob", new Case() {
-            @Override
-            public void run() throws Exception {
-                test.storeLegacy();
-            }
-        });
         test.run("two-phones-name-publish", new Case() {
             @Override
             public void run() throws Exception {
@@ -229,7 +223,7 @@ public final class SelfTest {
         again.upsertProfile(new PeerProfile(vaultTwo.identityHash(), vaultTwo.publicKeyBytes(),
                 Collections.<String>emptySet(), System.currentTimeMillis(),
                 System.currentTimeMillis(), 0, true).withName("Sam", digest,
-                        System.currentTimeMillis(), true));
+                        System.currentTimeMillis()));
         LocalStore afterRestart = new LocalStore(context, vaultOne, one);
         PeerProfile kept = afterRestart.profile(vaultTwo.identityHash());
         check(kept != null && "Sam".equals(kept.username()) && kept.hasVerifiedName(),
@@ -242,38 +236,6 @@ public final class SelfTest {
         PeerProfile stillNamed = afterRestart.profile(vaultTwo.identityHash());
         check(stillNamed != null && "Sam".equals(stillNamed.username()),
                 "a sighting without a name does not erase the name");
-    }
-
-    private void storeLegacy() throws Exception {
-        String namespace = "selftest.store.legacy";
-        clear(namespace);
-        IdentityVault vault = IdentityVault.load(context, namespace);
-        JSONObject old = new JSONObject();
-        old.put("version", 5);
-        old.put("interests", new JSONArray().put("tea"));
-        byte[] payload = vault.encryptLocal(old.toString().getBytes(StandardCharsets.UTF_8));
-        check(context.getSharedPreferences("sidle.state." + namespace, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString("state.blob", Base64.encodeToString(payload, Base64.NO_WRAP))
-                        .commit(),
-                "the older blob was written");
-        LocalStore store = new LocalStore(context, vault, namespace);
-        check(store.interests().contains("tea"), "a blob without the newer keys still reads");
-        check(store.photoCount() == 0 && store.groups().isEmpty(),
-                "the lists an older release did not write start empty");
-        store.addInterest("coffee");
-        LocalStore reloaded = new LocalStore(context, vault, namespace);
-        check(reloaded.interests().contains("coffee") && reloaded.interests().contains("tea"),
-                "the next save keeps the old data and adds the new");
-        String saved = new String(vault.decryptLocal(Base64.decode(
-                context.getSharedPreferences("sidle.state." + namespace, Context.MODE_PRIVATE)
-                        .getString("state.blob", ""), Base64.NO_WRAP)),
-                StandardCharsets.UTF_8);
-        JSONObject rewritten = new JSONObject(saved);
-        check(rewritten.optInt("version", -1) == 7,
-                "and stamps the current version, found " + rewritten.optInt("version", -1));
-        check(rewritten.has("photos") && rewritten.has("affinity"),
-                "and writes the lists this release added");
     }
 
     private void nameBetweenTwoPhones() throws Exception {
@@ -360,9 +322,9 @@ public final class SelfTest {
             check(phones.two.room(roomId) != null, "the joiner holds the room now");
             check(phones.one.room(roomId).joinedIds().size() == 2,
                     "the founder counts two, saw " + phones.one.room(roomId).joinedIds().size());
-            check(!phones.two.room(roomId).chat().sealed(),
+            check(!phones.two.room(roomId).chat().isDirect(),
                     "a room of two is still a channel, not a private chat");
-            check(!phones.one.room(roomId).chat().sealed(),
+            check(!phones.one.room(roomId).chat().isDirect(),
                     "on both sides of the same room");
             check(phones.two.availableRooms().isEmpty(),
                     "and a room this phone is in is no longer offered to it");

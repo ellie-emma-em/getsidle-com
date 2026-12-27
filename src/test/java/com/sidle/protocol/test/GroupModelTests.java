@@ -9,8 +9,6 @@ import com.sidle.protocol.core.Identity;
 import com.sidle.protocol.core.InviteLedger;
 import com.sidle.protocol.core.Presence;
 import com.sidle.protocol.core.RangeWatch;
-import com.sidle.protocol.core.RoomKey;
-import com.sidle.protocol.core.RoomKeyRing;
 import com.sidle.protocol.core.VisibilityRules;
 
 import java.util.ArrayList;
@@ -24,7 +22,6 @@ import java.util.List;
  */
 public final class GroupModelTests {
     private static final long T0 = 1_700_000_000_000L;
-    private static final byte[] MATERIAL = "shared-room-entropy-1".getBytes();
 
     private GroupModelTests() {
     }
@@ -35,7 +32,7 @@ public final class GroupModelTests {
         privateRoomTests();
         rangeWatchTests();
         inviteLedgerTests();
-        roomKeyTests();
+        encryptionDomainTests();
         deliveryLedgerTests();
         visibilityTests();
         exportTests();
@@ -391,96 +388,10 @@ public final class GroupModelTests {
                 });
     }
 
-    private static void roomKeyTests() {
-        Harness.test("a room key is deterministic per epoch and distinct across epochs",
+    private static void encryptionDomainTests() {
+        Harness.test("a room of any size is plaintext, and everything person to person is sealed",
                 new Harness.CheckedRunnable() {
                     public void run() {
-                        RoomKey first = RoomKey.fromMaterial(MATERIAL, 0);
-                        RoomKey again = RoomKey.fromMaterial(MATERIAL, 0);
-                        RoomKey next = RoomKey.fromMaterial(MATERIAL, 1);
-                        Harness.assertEquals(first, again);
-                        Harness.assertEquals(first.keyId(), again.keyId());
-                        Harness.assertFalse(first.keyId().equals(next.keyId()));
-                        Harness.assertEquals(RoomKey.KEY_BYTES, first.key().length);
-                        Harness.assertEquals(16, first.keyId().length());
-                    }
-                });
-        Harness.test("a room key never prints its material, and a copy cannot mutate it",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        RoomKey key = RoomKey.fromMaterial(MATERIAL, 3);
-                        Harness.assertFalse(key.toString().contains("-"));
-                        byte[] copy = key.key();
-                        copy[0] = (byte) (copy[0] + 1);
-                        Harness.assertEquals(key, RoomKey.fromMaterial(MATERIAL, 3));
-                    }
-                });
-        Harness.test("a ring keeps every generation, so a rotation does not orphan history",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        RoomKeyRing ring = RoomKeyRing.founding(MATERIAL);
-                        Harness.assertEquals(0, ring.currentEpoch());
-                        RoomKeyRing rotated = ring.rotated("entropy-2".getBytes());
-                        Harness.assertEquals(1, rotated.currentEpoch());
-                        Harness.assertTrue(rotated.canOpen(0));
-                        Harness.assertTrue(rotated.canOpen(1));
-                        Harness.assertEquals(2, rotated.size());
-                        Harness.assertEquals(ring.keyFor(0), rotated.keyFor(0));
-                        Harness.assertFalse(ring.canOpen(1));
-                    }
-                });
-        Harness.test("a member accepts a generation from the rotator and can read it",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        RoomKeyRing rotator = RoomKeyRing.founding(MATERIAL).rotated("e2".getBytes());
-                        RoomKeyRing member = RoomKeyRing.founding(MATERIAL)
-                                .accept(rotator.current());
-                        Harness.assertEquals(rotator.current(), member.current());
-                        Harness.assertTrue(member.canOpen(1));
-                        Harness.assertEquals(member, RoomKeyRing.restore(Arrays.asList(
-                                RoomKey.fromMaterial(MATERIAL, 0), rotator.current())));
-                    }
-                });
-        Harness.test("the rotator is the accepted member with the lowest identity hash",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity a = who("a");
-                        Identity b = who("b");
-                        Identity c = who("c");
-                        GroupChat chat = GroupChat.createPrivate(room(), "Room", a)
-                                .withInvite(b).withJoin(b)
-                                .withInvite(c).withJoin(c);
-                        Identity expected = lowestHash(a, b, c);
-                        Harness.assertEquals(expected, RoomKeyRing.rotatorOf(chat));
-                        GroupChat afterLeave = chat.withLeave(expected);
-                        Harness.assertFalse(RoomKeyRing.rotatorOf(afterLeave).equals(expected));
-                    }
-                });
-        Harness.test("a key survives an export round trip through base64url",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        RoomKey key = RoomKey.fromMaterial(MATERIAL, 7);
-                        String encoded = key.encodedKey();
-                        RoomKey decoded = RoomKey.decode(key.epoch(), encoded);
-                        Harness.assertEquals(key, decoded);
-                        Harness.assertEquals(key.keyId(), decoded.keyId());
-                        expectIllegalArgument(new Runnable() {
-                            public void run() {
-                                RoomKey.decode(1, "not-a-key");
-                            }
-                        });
-                    }
-                });
-        Harness.test("the open room is plaintext, every private or person-to-person path is sealed",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity me = who("me");
-                        GroupChat open = GroupChat.broadcastRoom(room(), me);
-                        GroupChat priv = GroupChat.createPrivate(GroupId.fromSeed("p"), "P", me);
-                        Harness.assertEquals(EncryptionDomain.OPEN,
-                                EncryptionDomain.forRoom(open));
-                        Harness.assertEquals(EncryptionDomain.SEALED,
-                                EncryptionDomain.forRoom(priv));
                         Harness.assertEquals(EncryptionDomain.SEALED,
                                 EncryptionDomain.forDirectMessage());
                         Harness.assertEquals(EncryptionDomain.SEALED,
@@ -613,14 +524,14 @@ public final class GroupModelTests {
     }
 
     private static void exportTests() {
-        Harness.test("hidden messages are exported by default, marked hidden, with their seal state",
+        Harness.test("hidden messages are exported by default, marked hidden",
                 new Harness.CheckedRunnable() {
                     public void run() {
                         String json = ChatExport.toJson(Collections.singletonList(sampleChat()),
-                                sampleKeys(), true);
+                                true);
                         Harness.assertTrue(json.contains("\"hidden\": true"));
                         Harness.assertTrue(json.contains("\"hidden\": false"));
-                        Harness.assertTrue(json.contains("\"sealed\": true"));
+                        Harness.assertFalse(json.contains("\"sealed\""));
                         Harness.assertTrue(json.contains(
                                 "\"id\": \"0123456789abcdef0123456789abcdef\""));
                     }
@@ -629,25 +540,10 @@ public final class GroupModelTests {
                 new Harness.CheckedRunnable() {
                     public void run() {
                         String json = ChatExport.toJson(Collections.singletonList(sampleChat()),
-                                sampleKeys(), false);
+                                false);
                         Harness.assertFalse(json.contains("\"hidden\": true"));
                         Harness.assertTrue(json.contains("visible line"));
                         Harness.assertTrue(json.contains("\"title\": \"Trail crew\""));
-                    }
-                });
-        Harness.test("an export carries the room keys that make a private backup readable",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        RoomKey key = RoomKey.fromMaterial(MATERIAL, 0);
-                        String json = ChatExport.toJson(Collections.<ChatExport.Chat>emptyList(),
-                                Collections.singletonList(new ChatExport.RoomKeyEntry(
-                                        GroupId.fromSeed("s").value(), key)), true);
-                        Harness.assertEquals(ChatExport.FORMAT, 2);
-                        Harness.assertTrue(json.contains("\"keyId\": \"" + key.keyId() + "\""));
-                        Harness.assertTrue(json.contains("\"key\": \""));
-                        Harness.assertTrue(json.contains("\"epoch\": 0"));
-                        RoomKey restored = RoomKey.decode(0, key.encodedKey());
-                        Harness.assertEquals(key, restored);
                     }
                 });
         Harness.test("the export escapes what JSON requires and keeps bodies intact",
@@ -655,11 +551,10 @@ public final class GroupModelTests {
                     public void run() {
                         ChatExport.Message message = new ChatExport.Message("m1",
                                 who("a").identityHash(), T0,
-                                "quote \" backslash \\ newline \n tab \t", false, true, "delivered");
+                                "quote \" backslash \\ newline \n tab \t", false, "delivered");
                         String json = ChatExport.toJson(Collections.singletonList(
                                 new ChatExport.Chat("g1", "private", "Room",
-                                        Collections.singletonList(message))),
-                                Collections.<ChatExport.RoomKeyEntry>emptyList(), true);
+                                        Collections.singletonList(message))), true);
                         Harness.assertTrue(json.contains(
                                 "quote \\\" backslash \\\\ newline \\n tab \\t"));
                         Harness.assertTrue(json.contains("\"state\": \"delivered\""));
@@ -669,17 +564,12 @@ public final class GroupModelTests {
 
     private static ChatExport.Chat sampleChat() {
         List<ChatExport.Message> messages = new ArrayList<ChatExport.Message>();
-        messages.add(new ChatExport.Message("m1", who("a").identityHash(), T0, "visible line", false,
-                true, "delivered"));
+        messages.add(new ChatExport.Message("m1", who("a").identityHash(), T0, "visible line",
+                false, "delivered"));
         messages.add(new ChatExport.Message("m2", who("b").identityHash(), T0 + 10L, "hidden line",
-                true, true, "received"));
+                true, "received"));
         return new ChatExport.Chat(GroupId.of("0123456789abcdef0123456789abcdef").value(),
                 "private", "Trail crew", messages);
-    }
-
-    private static List<ChatExport.RoomKeyEntry> sampleKeys() {
-        return Collections.singletonList(new ChatExport.RoomKeyEntry(
-                GroupId.fromSeed("room-seed").value(), RoomKey.fromMaterial(MATERIAL, 0)));
     }
 
     private static Identity lowestHash(Identity... candidates) {

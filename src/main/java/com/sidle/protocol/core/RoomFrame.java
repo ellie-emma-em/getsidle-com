@@ -14,7 +14,7 @@ import java.util.List;
  * anyone in range can see it in the list and join it. Each of those is a decision or a fact that must
  * reach the people it concerns, so each is a frame.
  *
- * <p>The frame is a line rather than JSON for the same reason {@link RoomMessage} is: the core has no
+ * <p>The frame is a line rather than JSON for the same reason {@link RoomLine} is: the core has no
  * business importing a parser, the fields are fixed, and a reader in any language is a few lines of
  * splitting. The leading control character cannot be typed, so ordinary chat text can never be
  * mistaken for a membership event.

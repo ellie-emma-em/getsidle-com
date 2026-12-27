@@ -64,8 +64,8 @@
     <string name="invitation_from">Invitation from peer %1$s</string>
     <string name="accept">Accept</string>
     <string name="decline">Decline</string>
-    <!-- A room is a channel for the people in it. It is not a vault, and 1.10.0 removes room keys
-         altogether, so no room says it is encrypted: only a one-to-one chat is. -->
+    <!-- A room is a channel for the people in it. It is not a vault: a room has no key at any size,
+         so no room says it is encrypted, and only a one-to-one chat is. -->
     <plurals name="room_members">
         <item quantity="one">%1$d member</item>
         <item quantity="other">%1$d members</item>
@@ -83,7 +83,6 @@
     <string name="open_room_subtitle">%1$s · open to everyone nearby</string>
     <string name="guard_driving">Driving: sending is paused. Messages already queued are held.</string>
     <string name="guard_open_empty">Nobody else is in range yet. Keep Sidle open on both phones; this room cannot be renamed and needs no invite.</string>
-    <string name="guard_room_alone">Nobody else in this room can be heard right now. Keep Sidle open on their phone too.</string>
     <string name="guard_not_member">You are not in this room any more. Its history stays on this phone.</string>
     <string name="guard_offline">Nearby mode is off. Turn it on to be heard.</string>
     <string name="guard_offline_queued">Nearby mode is off. Messages can be queued and sent when it is on.</string>
@@ -109,12 +108,12 @@ Every phone in range can read what is said here, so this is a room rather than a
 A room is a channel: anybody in range can join it, everyone in it reads what is said, and no room is encrypted — only a one-to-one chat is. Being out of range does not remove anybody — only Leave does.</string>
     <string name="empty_private_chat">Nothing said here yet.
 
-A private chat is two people who agreed to it. The key is exchanged when the invitation is accepted, and the words are sealed with it until one of you leaves or blocks the other.</string>
+A private chat is two people who agreed to it. Every message is encrypted to the other person alone and signed by the one who sent it, and it ends when one of you leaves or blocks the other.</string>
     <string name="dm_sealed_suffix">%1$s \u00b7 encrypted</string>
     <string name="dm_pending_suffix">%1$s \u00b7 waiting</string>
     <string name="empty_conversation">No messages yet.
 
-Messages are sealed on this phone, queued for the nearby mesh, and relayed by other Sidle phones. No server, account, or phone number is involved.</string>
+Messages are signed on this phone, queued for the nearby mesh, and relayed by other Sidle phones. No server, account, or phone number is involved.</string>
 
     <!-- The member sheet. -->
     <!-- The room roster: who decided to be here, and who this phone can hear at this moment. -->
@@ -154,7 +153,7 @@ Messages are sealed on this phone, queued for the nearby mesh, and relayed by ot
 
     <!-- backup -->
     <string name="backup_heading">Backup</string>
-    <string name="backup_note">A backup is one plain JSON file of this phone\'s messages, rooms, peer keys and the key a private chat of two holds. Sidle does not encrypt it: it can read every conversation this phone can read, so keep it somewhere you trust, or skip it.</string>
+    <string name="backup_note">A backup is one plain JSON file of this phone\'s messages, rooms and peer keys. Sidle does not encrypt it: it can read every conversation this phone can read, so keep it somewhere you trust, or skip it.</string>
     <string name="export_backup">Export backup</string>
     <string name="restore_backup">Restore backup</string>
     <string name="backup_exported">Backup written.</string>
@@ -173,7 +172,7 @@ Messages are sealed on this phone, queued for the nearby mesh, and relayed by ot
     <string name="selection_room">Create room</string>
     <string name="selection_private_chat">Private chat</string>
     <string name="selection_private_one">A private chat is two people. Select exactly one person.</string>
-    <string name="selection_private_sent">Private chat started. It becomes readable when they accept, and it ends when one of you leaves or blocks the other.</string>
+    <string name="selection_private_sent">Private chat started. Every message is encrypted to them alone, and it ends when one of you leaves or blocks the other.</string>
     <string name="selection_room_title">Name the room</string>
     <string name="selection_room_created">Room created. Welcomed: %1$d.</string>
     <string name="selection_invite">Invite to room</string>

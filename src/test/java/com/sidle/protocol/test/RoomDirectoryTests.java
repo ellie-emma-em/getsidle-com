@@ -75,7 +75,7 @@ public final class RoomDirectoryTests {
                 assertTrue(created.isMember(founder));
                 assertTrue(created.isRoom());
                 assertFalse(created.isOpen());
-                assertFalse(created.sealed(), "a room is a channel, whatever its size");
+                assertFalse(created.isDirect(), "a room is a channel, whatever its size");
                 assertEquals(Integer.valueOf(0), Integer.valueOf(created.invited().size()));
             }
         });
@@ -90,13 +90,13 @@ public final class RoomDirectoryTests {
                 GroupChat created = GroupChat.createRoom(room("room-2"), "Testroom", founder)
                         .withJoin(guest);
                 assertEquals(Integer.valueOf(2), Integer.valueOf(created.joinedCount()));
-                assertFalse(created.sealed(), "the count is not what makes a conversation private");
+                assertFalse(created.isDirect(), "the count is not what makes a conversation private");
                 assertFalse(created.isOpen(), "and it is still not the open room either");
 
                 GroupChat chat = GroupChat.createPrivate(room("dm-2"), "Ana", founder)
                         .withInvite(guest).withJoin(guest);
                 assertEquals(Integer.valueOf(2), Integer.valueOf(chat.joinedCount()));
-                assertTrue(chat.sealed(), "a private chat of two is sealed");
+                assertTrue(chat.isDirect(), "a private chat of two is sealed");
                 assertFalse(chat.isRoom());
             }
         });
@@ -108,7 +108,7 @@ public final class RoomDirectoryTests {
             public void run() {
                 Identity founder = who("founder");
                 GroupChat alone = GroupChat.createPrivate(room("dm-3"), "Ana", founder);
-                assertTrue(alone.sealed(), "nobody else has joined yet, but it is still a chat");
+                assertTrue(alone.isDirect(), "nobody else has joined yet, but it is still a chat");
                 assertFalse(alone.isRoom());
                 assertEquals(GroupChat.Kind.PRIVATE, alone.kind());
             }
@@ -127,7 +127,7 @@ public final class RoomDirectoryTests {
                 assertEquals(Integer.valueOf(3), Integer.valueOf(grown.joinedCount()));
                 assertEquals(Integer.valueOf(0), Integer.valueOf(grown.invited().size()),
                         "joining is not an invitation that has to be recorded");
-                assertFalse(grown.sealed(), "three people in a room are still in a channel");
+                assertFalse(grown.isDirect(), "three people in a room are still in a channel");
 
                 GroupChat chat = GroupChat.createPrivate(room("dm-3b"), "Ana", founder);
                 assertThrows(IllegalStateException.class, new Harness.CheckedRunnable() {

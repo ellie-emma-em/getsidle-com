@@ -131,7 +131,8 @@ public final class NearbyViewTests {
     private static PeerProfile profile(String id, String name, boolean verified, long lastSeen,
             String photoDigest, BucketedDistance bucket, boolean direct) {
         return new PeerProfile(id, null, Collections.<String>emptySet(), lastSeen, lastSeen,
-                bucket.bucketIndex(), direct, name, photoDigest, verified ? lastSeen : 0L, verified);
+                bucket.bucketIndex(), direct, verified ? name : "", photoDigest,
+                verified ? lastSeen : 0L);
     }
 
     private static List<PeerProfile> asList(PeerProfile... profiles) {

@@ -60,21 +60,21 @@ public final class RoomKindStorageTest {
         RoomRecord three = LocalStore.restoreRoom(blob("ROOM", 3));
         assertEquals(GroupChat.Kind.ROOM, three.chat().kind());
         assertTrue(three.chat().isRoom());
-        assertFalse("a room is never sealed", three.chat().sealed());
+        assertFalse("a room is never sealed", three.chat().isDirect());
 
         RoomRecord two = LocalStore.restoreRoom(blob("ROOM", 2));
         assertEquals(GroupChat.Kind.ROOM, two.chat().kind());
-        assertFalse("a room of two is a room, not a private chat", two.chat().sealed());
+        assertFalse("a room of two is a room, not a private chat", two.chat().isDirect());
 
         RoomRecord one = LocalStore.restoreRoom(blob("ROOM", 1));
-        assertFalse("an empty room is still a room", one.chat().sealed());
+        assertFalse("an empty room is still a room", one.chat().isDirect());
     }
 
     @Test
     public void aPrivateChatComesBackSealed() throws Exception {
         RoomRecord chat = LocalStore.restoreRoom(blob("PRIVATE", 2));
         assertEquals(GroupChat.Kind.PRIVATE, chat.chat().kind());
-        assertTrue(chat.chat().sealed());
+        assertTrue(chat.chat().isDirect());
         assertFalse(chat.chat().isRoom());
     }
 
@@ -83,11 +83,11 @@ public final class RoomKindStorageTest {
         RoomRecord old = LocalStore.restoreRoom(blob(null, 4));
         assertEquals("three or more joined people can only have been a channel",
                 GroupChat.Kind.ROOM, old.chat().kind());
-        assertFalse(old.chat().sealed());
+        assertFalse(old.chat().isDirect());
 
         RoomRecord pair = LocalStore.restoreRoom(blob(null, 2));
         assertEquals(GroupChat.Kind.PRIVATE, pair.chat().kind());
-        assertTrue(pair.chat().sealed());
+        assertTrue(pair.chat().isDirect());
     }
 
     @Test
@@ -96,7 +96,7 @@ public final class RoomKindStorageTest {
         // sealed reading is the one that refuses to promise less privacy than was asked for.
         RoomRecord odd = LocalStore.restoreRoom(blob("SOMETHING_NEW", 2));
         assertEquals(GroupChat.Kind.PRIVATE, odd.chat().kind());
-        assertTrue(odd.chat().sealed());
+        assertTrue(odd.chat().isDirect());
     }
 
     @Test

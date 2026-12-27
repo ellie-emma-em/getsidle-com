@@ -65,7 +65,6 @@ public final class RoomCopyClaimsTest {
         StringBuilder all = new StringBuilder(members);
         all.append(value("empty_room"));
         all.append(value("empty_private_room"));
-        all.append(value("guard_room_alone"));
         all.append(value("room_input_hint"));
         all.append(value("open_room_input_hint"));
         return all.toString();
@@ -134,7 +133,8 @@ public final class RoomCopyClaimsTest {
     public void aPrivateChatSaysWhatItIsAndWhenItEnds() {
         String chat = value("empty_private_chat").toLowerCase(java.util.Locale.ROOT);
         assertTrue(chat.contains("two people"));
-        assertTrue("a chat holds a key its two people exchanged", chat.contains("key"));
+        assertTrue("a chat says what protection it has", chat.contains("encrypted"));
+        assertTrue("and that a signature says who spoke", chat.contains("signed"));
         assertTrue("a chat has to say when it stops being private",
                 chat.contains("leaves or blocks"));
         assertTrue(value("selection_private_sent").toLowerCase(java.util.Locale.ROOT)

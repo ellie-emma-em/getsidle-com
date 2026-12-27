@@ -75,7 +75,7 @@ public final class BleMesh implements MeshRadio {
          */
         boolean hasPendingData();
 
-        /** Called for each complete remote frame (P, R, E, or A). */
+        /** Called for each complete remote frame (P, R, E, B, or A). */
         void onRemoteFrame(String frame, int rssi);
 
         void onStatus(String message);

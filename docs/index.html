@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sidle — a messenger with no internet permission</title>
-<meta name="description" content="Sidle passes messages between Android phones over Bluetooth. No account, no server, no signal. 154 KB, open source, Android 8.0 and up.">
+<meta name="description" content="Sidle passes messages between Android phones over Bluetooth. No account, no server, no signal. 145 KB, open source, Android 8.0 and up.">
 <meta name="theme-color" content="#f3f0e9">
 <meta property="og:title" content="Sidle — a messenger with no internet permission">
 <meta property="og:description" content="Messages travel phone to phone over Bluetooth. No account, no server, no signal.">
@@ -34,7 +34,7 @@
       <a href="#shapes">The shapes</a>
       <a href="#refuses">What it refuses</a>
       <a href="#cannot">The details</a>
-      <a class="cta" href="https://github.com/ellie-emma-em/getsidle-com/releases/latest/download/Sidle-1.12.0.apk">Get the APK</a>
+      <a class="cta" href="https://github.com/ellie-emma-em/getsidle-com/releases/latest/download/Sidle-1.13.0.apk">Get the APK</a>
     </nav>
   </div>
 </header>
@@ -49,13 +49,13 @@
         <h1>A messenger with<br class="herobreak"><em>no internet permission</em>.</h1>
         <p class="lede">Sidle passes messages between phones over Bluetooth — phone to phone, in the room you are already standing in. No account to create, no server to trust, no signal to wait for.</p>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/ellie-emma-em/getsidle-com/releases/latest/download/Sidle-1.12.0.apk">
+          <a class="btn primary" href="https://github.com/ellie-emma-em/getsidle-com/releases/latest/download/Sidle-1.13.0.apk">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3-3-3M2.5 13h11"/></svg>
             Download the APK
           </a>
           <a class="btn ghost" href="https://github.com/ellie-emma-em/getsidle-com">Read the source</a>
         </div>
-        <p class="small hero-note">Android 8.0 and up. Download the file, tap it, and the whole app is there — 154 KB, no account, no store in between.</p>
+        <p class="small hero-note">Android 8.0 and up. Download the file, tap it, and the whole app is there — 145 KB, no account, no store in between.</p>
       </div>
 
       <div class="mesh-panel" aria-hidden="true">
@@ -103,7 +103,7 @@
             <text x="176" y="200">carried</text>
           </g>
         </svg>
-        <p class="mesh-foot"><b>Every phone is a relay.</b> A message that is not for you is carried one hop further, once, and never twice.</p>
+        <p class="mesh-foot"><b>Every phone is a relay.</b> A message that is not for you is carried on, at most three times over, and no phone carries the same one twice.</p>
       </div>
     </div>
   </section>
@@ -113,7 +113,7 @@
     <div class="wrap">
       <div><span class="n">0</span><span class="t">servers</span></div>
       <div><span class="n">0</span><span class="t">accounts</span></div>
-      <div><span class="n">154 KB</span><span class="t">the whole app</span></div>
+      <div><span class="n">145 KB</span><span class="t">the whole app</span></div>
       <div><span class="n">8.0+</span><span class="t">Android</span></div>
     </div>
   </div>
@@ -130,7 +130,7 @@
         <h2>Nothing central. Bluetooth does the walking.</h2>
         <div class="prose cols">
           <div>
-            <p>Each phone advertises a short frame — who it is, what it is interested in — and listens for its neighbours' frames in the same window. Messages that are not yours are carried one hop further, tagged so they are never carried twice.</p>
+            <p>Each phone advertises a short frame — who it is, what it is interested in — and listens for its neighbours' frames in the same window. Messages that are not yours are carried on, tagged so no phone carries the same one twice, and counted down so nothing walks the network forever.</p>
             <p>That is the entire network: no router, no broker, no directory server, nothing to keep alive on somebody else's bill.</p>
           </div>
           <div>
@@ -234,7 +234,7 @@
             </svg>
             <h3>Rooms</h3>
             <p>Name one, invite a phone whose key you already hold, and wait for a yes. The id never changes when the name does; a phone that leaves reads what it had and nothing after.</p>
-            <span class="tag">invitation · a key of its own</span>
+            <span class="tag">invitation · no key, at any size</span>
           </article>
 
           <article class="shape">
@@ -246,8 +246,8 @@
               <path d="M24 15.5 L32 21 L40 15.5" stroke="#a83a1c" stroke-width="1.4" fill="none" stroke-linecap="round"/>
             </svg>
             <h3>Private chats</h3>
-            <p>Two people who invited and answered each other, holding a key between them, with signed delivery receipts. No trio pretending to be private.</p>
-            <span class="tag">two people · one key</span>
+            <p>Two people who invited and answered each other, every line encrypted to the other person alone and signed by the one who said it. No trio pretending to be private.</p>
+            <span class="tag">two people · encrypted both ways</span>
           </article>
         </div>
       </div>
@@ -328,7 +328,7 @@
           </div>
           <div class="limit">
             <h3>The open room is open</h3>
-            <p>Nearby is unencrypted by design, and the app says so on the room itself. Rooms and private chats carry a key of their own, for everything that is not for the whole carriage.</p>
+            <p>Nearby is unencrypted by design, and the app says so on the room itself. A room has no key at any size, because one line read by everybody costs one line. Only a private chat is encrypted, and so is a photo before it is asked for.</p>
           </div>
         </div>
       </div>
@@ -361,10 +361,10 @@
                 <div class="thread">
                   <div class="marker">9:12 · <b>you entered the room</b></div>
                   <div class="line"><span class="who">4b1e</span>Anybody know if the 14 is running?</div>
-                  <div class="line me">Runs every twenty minutes from the corner<span class="meta">delivered · 3 copies</span></div>
+                  <div class="line me">Runs every twenty minutes from the corner<span class="meta">delivered · signed</span></div>
                   <div class="line"><span class="who">9f2a</span>It just went past. Two carriages.</div>
                   <div class="marker">9:36 · <b>a phone left the room</b></div>
-                  <div class="line me">Thanks — I'll run for it<span class="meta">delivered · 2 copies</span></div>
+                  <div class="line me">Thanks — I'll run for it<span class="meta">delivered · signed</span></div>
                   <div class="line"><span class="who">41c7</span>Made it. Wave if you see me.</div>
                 </div>
                 <div class="composer"><span>Message the room…</span><span class="send"></span></div>
@@ -414,11 +414,11 @@
 
 <section class="closing">
   <div class="wrap">
-    <p class="label" style="color:rgba(239,236,227,0.5)">Android · 1.12.0 · 154 KB</p>
+    <p class="label" style="color:rgba(239,236,227,0.5)">Android · 1.13.0 · 145 KB</p>
     <h2>Put it on two phones in the same room and see.</h2>
     <p>Install it, stand within Bluetooth reach of somebody, and watch the room fill up by itself. That is the whole demo, and it is the product.</p>
     <div class="actions">
-      <a class="btn primary" href="https://github.com/ellie-emma-em/getsidle-com/releases/latest/download/Sidle-1.12.0.apk">Download the APK</a>
+      <a class="btn primary" href="https://github.com/ellie-emma-em/getsidle-com/releases/latest/download/Sidle-1.13.0.apk">Download the APK</a>
       <a class="btn ghost" href="https://github.com/ellie-emma-em/getsidle-com">Read the source</a>
     </div>
   </div>

@@ -7,7 +7,6 @@ import com.sidle.protocol.core.Identity;
 import com.sidle.protocol.core.OpenRoom;
 import com.sidle.protocol.core.Presence;
 import com.sidle.protocol.core.RangeWatch;
-import com.sidle.protocol.core.RoomMessage;
 import com.sidle.protocol.core.VisibilityRules;
 
 import java.util.Arrays;
@@ -22,7 +21,6 @@ public final class RoomFlowTests {
     }
 
     public static void register() {
-        roomMessageTests();
         openRoomTests();
         markerTests();
         receiptRestoreTests();
@@ -30,83 +28,6 @@ public final class RoomFlowTests {
 
     private static Identity who(String seed) {
         return Identity.of(seed, "test-peer");
-    }
-
-    private static void roomMessageTests() {
-        Harness.test("a room message survives encoding with its room, audience and body",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        GroupId room = GroupId.fromSeed("open");
-                        RoomMessage message = RoomMessage.of(room,
-                                Arrays.asList(who("b"), who("a")), "  meet at the gate  ");
-                        RoomMessage decoded = RoomMessage.decode(message.encode());
-                        Harness.assertEquals(message, decoded);
-                        Harness.assertEquals(room, decoded.room());
-                        Harness.assertEquals("meet at the gate", decoded.body());
-                        Harness.assertEquals(2, decoded.audience().size());
-                        Harness.assertTrue(decoded.isFor(who("a")));
-                        Harness.assertFalse(decoded.isFor(who("z")));
-                    }
-                });
-        Harness.test("the audience is deduplicated and ordered, so both sides encode the same bytes",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        GroupId room = GroupId.fromSeed("open");
-                        String first = RoomMessage.of(room, Arrays.asList(who("a"), who("b"), who("a")),
-                                "hi").encode();
-                        String second = RoomMessage.of(room, Arrays.asList(who("b"), who("a")),
-                                "hi").encode();
-                        Harness.assertEquals(first, second);
-                    }
-                });
-        Harness.test("an ordinary message is never mistaken for a room message, and vice versa",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Harness.assertFalse(RoomMessage.looksLikeRoomMessage("RM1|room|a|hi"));
-                        Harness.assertFalse(RoomMessage.looksLikeRoomMessage("hello"));
-                        RoomMessage message = RoomMessage.of(GroupId.fromSeed("r"),
-                                Collections.singletonList(who("a")), "hi");
-                        Harness.assertTrue(RoomMessage.looksLikeRoomMessage(message.encode()));
-                        expectIllegalArgument(new Runnable() {
-                            public void run() {
-                                RoomMessage.decode("just text");
-                            }
-                        });
-                    }
-                });
-        Harness.test("a body keeps everything after the audience, separators included",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        GroupId room = GroupId.fromSeed("r");
-                        String body = "a|b,c|d \u00e9 \n still one message";
-                        RoomMessage decoded = RoomMessage.decode(
-                                RoomMessage.of(room, Collections.singletonList(who("a")), body)
-                                        .encode());
-                        Harness.assertEquals(body, decoded.body());
-                    }
-                });
-        Harness.test("a malformed or oversized room message is refused",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        final GroupId room = GroupId.fromSeed("r");
-                        expectIllegalArgument(new Runnable() {
-                            public void run() {
-                                RoomMessage.of(room, Collections.<Identity>emptyList(), "   ");
-                            }
-                        });
-                        expectIllegalArgument(new Runnable() {
-                            public void run() {
-                                RoomMessage.decode(RoomMessage.MARKER + "nothex|" + "|hi");
-                            }
-                        });
-                        expectIllegalArgument(new Runnable() {
-                            public void run() {
-                                RoomMessage.decode(RoomMessage.MARKER + room.value()
-                                        + "|zz|hi");
-                            }
-                        });
-                    }
-                });
     }
 
     private static void openRoomTests() {

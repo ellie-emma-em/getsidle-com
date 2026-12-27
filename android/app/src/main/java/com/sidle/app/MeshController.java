@@ -15,7 +15,6 @@ import com.sidle.protocol.core.DeliveryLedger;
 import com.sidle.protocol.core.GroupChat;
 import com.sidle.protocol.core.GroupId;
 import com.sidle.protocol.core.Identity;
-import com.sidle.protocol.core.KeyCatchUp;
 import com.sidle.protocol.core.InviteLedger;
 import com.sidle.protocol.core.InterestMatcher;
 import com.sidle.protocol.core.InterestSet;
@@ -30,11 +29,9 @@ import com.sidle.protocol.core.OpenRoom;
 import com.sidle.protocol.core.RadioTransport;
 import com.sidle.protocol.core.RangeWatch;
 import com.sidle.protocol.core.RoomDirectory;
+import com.sidle.protocol.core.FloodPolicy;
 import com.sidle.protocol.core.RoomFrame;
-import com.sidle.protocol.core.RoomKey;
-import com.sidle.protocol.core.RoomKeyFrame;
-import com.sidle.protocol.core.RoomKeyRing;
-import com.sidle.protocol.core.RoomKeyRotation;
+import com.sidle.protocol.core.RoomLine;
 import com.sidle.protocol.core.SelfGating;
 import com.sidle.protocol.core.SpeedDetector;
 import com.sidle.protocol.core.Time;
@@ -152,13 +149,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
      * <p>Asking is not consent. A request is remembered so the person can be told, and the photo only
      * leaves the phone when they say so.
      */
-    /**
-     * Newest room generation already handed to a peer, this run, keyed {@code roomId|peerId}. Only an
-     * epoch, never a key: it exists so a catch-up is not repeated on every frame a peer sends.
-     */
-    private final LinkedHashMap<String, Integer> handedKeyEpochs =
-            new LinkedHashMap<String, Integer>();
-
     private final LinkedHashMap<String, PhotoRequest> photoRequests =
             new LinkedHashMap<String, PhotoRequest>();
     private final Runnable presenceTick = new Runnable() {
@@ -856,37 +846,25 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             return;
         }
         store.upsertProfile(known.withName(claimed.name(), claimed.photoDigest(),
-                claimed.updatedAtMillis(), true));
+                claimed.updatedAtMillis()));
         addEvent("Now calling " + shortId(senderId) + " \"" + claimed.name() + "\"");
         notifyState();
     }
 
     /**
-     * Says something to everyone the open room currently reaches. Sealing one copy per member is
-     * the whole delivery model: no member can read a copy addressed to somebody else, and every
-     * copy carries its own id so every receipt can be attributed to one person.
+     * Says something to the open room: one line, signed by this phone, offered to whoever is in range.
+     *
+     * <p>A room is not encrypted, at any size, so there is no copy per member to make. The line goes
+     * out once and the mesh does the rest: every phone that hears it may carry it further, and the
+     * signature is what stops a carrier from changing it on the way.
      */
     public synchronized String sendRoomMessage(String text) {
         if (!gating.allowsMessaging()) {
             throw new IllegalStateException("Sending is disabled while driving");
         }
         long now = now();
-        List<Identity> audience = OpenRoom.audience(watch, VisibilityRules.none(),
-                vault.identity(), now);
-        ArrayList<PeerProfile> recipients = new ArrayList<PeerProfile>(audience.size());
-        for (Identity member : audience) {
-            PeerProfile profile = store.profile(member.identityHash());
-            if (profile != null && profile.hasPublicKey()) {
-                recipients.add(profile);
-            }
-        }
-        if (recipients.isEmpty()) {
-            throw new IllegalStateException(
-                    "Nobody is in range to hear it yet. Keep Sidle open on both phones.");
-        }
-        MessageRecord record = store.sendRoomMessage(OpenRoom.id().value(), text, recipients,
-                null, now);
-        addEvent("Said it in " + OpenRoom.title() + " (" + recipients.size() + " copies)");
+        MessageRecord record = store.sendRoomLine(OpenRoom.id().value(), text, now);
+        addEvent("Said it in " + OpenRoom.title());
         if (online) {
             ble.requestSync();
         }
@@ -931,9 +909,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         GroupId id = GroupId.fromSeed(vault.identityHash() + ":" + UUID.randomUUID());
         GroupChat chat = GroupChat.createRoom(id, name, vault.identity());
         store.putRoom(new RoomRecord(chat, now, now, ""));
-        // A room that used to hold a key is a room no more: the key is dropped rather than left to be
-        // used by mistake by anything that still asks for one.
-        store.forgetRoomRing(id.value());
         directory = directory.without(id.value());
         addEvent("Room created: " + chat.name());
         advertiseRooms(now);
@@ -954,11 +929,8 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         GroupId id = GroupId.fromSeed(vault.identityHash() + ":" + UUID.randomUUID());
         GroupChat chat = GroupChat.createPrivate(id, name, vault.identity());
         store.putRoom(new RoomRecord(chat, now, now, ""));
-        // Generation 0 is minted here, by the founder, because nobody else could: the chat has no
-        // members yet to agree with. It is handed over, one sealed envelope, when the other accepts.
-        byte[] seed = new byte[RoomKey.KEY_BYTES];
-        random.nextBytes(seed);
-        store.putRoomRing(id.value(), RoomKeyRing.founding(seed), RoomKeyRotation.stamp(chat));
+        // Nothing to hand over: a private chat is sealed by the envelope every line travels in, which
+        // needs no shared secret and no rotation when one of the two leaves.
         inviteToRoom(id.value(), peerId);
         addEvent("Private chat with " + shortId(peerId));
         notifyState();
@@ -999,7 +971,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             record = record.withChat(joined, record.namedAtMillis());
         }
         store.putRoom(record);
-        store.forgetRoomRing(roomId);
         directory = directory.without(roomId);
         // Say that this phone is in it, so the people already there can be heard and can hear back.
         RoomFrame here = RoomFrame.join(record.groupId(), vault.identity(), now);
@@ -1190,9 +1161,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                 sendFrameTo(member, frame, now);
             }
         }
-        if (record.chat().sealed()) {
-            rotateKeyIfNeeded(record.id(), now);
-        }
         addEvent("Left " + record.title());
         notifyState();
     }
@@ -1220,12 +1188,11 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                 sendFrameTo(member, frame, now);
             }
         }
-        rotateKeyIfNeeded(record.id(), now);
         addEvent("Removed " + shortId(peerId) + " from " + record.title());
         notifyState();
     }
 
-    /** Says something in a private room: the same per-member sealing the open room uses. */
+    /** Says something in a room this phone is in: one signed line, offered to the mesh. */
     public synchronized String sendRoomMessage(String roomId, String text) {
         RoomRecord room = requireRoom(roomId);
         requireMembership(room, "This phone is not in this room");
@@ -1233,32 +1200,8 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             throw new IllegalStateException("Sending is disabled while driving");
         }
         long now = now();
-        ArrayList<PeerProfile> recipients = new ArrayList<PeerProfile>();
-        for (String member : room.joinedIds()) {
-            if (member.equals(vault.identityHash())) {
-                continue;
-            }
-            PeerProfile profile = store.profile(member);
-            if (profile != null && profile.hasPublicKey()) {
-                recipients.add(profile);
-            }
-        }
-        if (recipients.isEmpty()) {
-            throw new IllegalStateException("Nobody else in this room has shared a key yet. Meet "
-                    + "once in the open room, then speak here.");
-        }
-        // Whether this is sealed is a question about what was made, not about how many people are in
-        // it: a private chat holds a key its two people exchanged, and a room holds none at any size.
-        // A room of two is still a room, and telling those two their words are private would be a lie
-        // inside a channel anybody may join.
-        boolean sealedRoom = room.chat().sealed();
-        RoomKeyRing ring = sealedRoom ? ensureRoomKey(roomId) : null;
-        if (sealedRoom && ring == null) {
-            throw new IllegalStateException("This room has no key yet. The member with the lowest "
-                    + "identity in the room mints it, and it arrives when that phone is in range.");
-        }
-        MessageRecord record = store.sendRoomMessage(roomId, text, recipients, ring, now);
-        addEvent("Said it in " + room.title() + " (" + recipients.size() + " copies)");
+        MessageRecord record = store.sendRoomLine(roomId, text, now);
+        addEvent("Said it in " + room.title());
         if (online) {
             ble.requestSync();
         }
@@ -1408,24 +1351,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         return RoomRoster.of(room, nearbyView(), store.hiddenIn(roomId), vault.identityHash());
     }
 
-    public synchronized int roomReachableMembers(String roomId) {
-        RoomRecord room = store.room(roomId);
-        if (room == null) {
-            return 0;
-        }
-        int reachable = 0;
-        for (String member : room.joinedIds()) {
-            if (member.equals(vault.identityHash())) {
-                continue;
-            }
-            PeerProfile profile = store.profile(member);
-            if (profile != null && profile.hasPublicKey()) {
-                reachable++;
-            }
-        }
-        return reachable;
-    }
-
     /** Peers this phone could invite: it holds their key and they are not already in the room. */
     public synchronized List<PeerProfile> invitable(String roomId) {
         RoomRecord room = store.room(roomId);
@@ -1510,7 +1435,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             return;
         }
         watch = watch.withContact(Identity.fromIdentityHash(identityHash), now);
-        handKeysIfBehind(identityHash, now);
     }
 
     public synchronized void clearConversation(String peerId) {
@@ -1630,6 +1554,8 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     handleRelay(frame, now);
                 } else if (frame.startsWith("E|")) {
                     handleEnvelope(frame, now);
+                } else if (frame.startsWith("B|")) {
+                    handleRoomLine(frame, now);
                 } else if (frame.startsWith("A|")) {
                     handleAcknowledgement(frame, now);
                 }
@@ -1714,12 +1640,21 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         }
 
         if (gating.allowsMessaging()) {
-            List<Envelope> envelopes = store.pendingEnvelopes(now, 24, null);
-            for (Envelope envelope : envelopes) {
+            // Each copy carries the forwards it has left, so a carrier knows when to stop offering
+            // it. The count sits outside the signature, which is what lets anybody lower it.
+            for (LocalStore.Offer offer : store.pendingEnvelopes(now, 24, null)) {
                 if (frames.size() >= 76) {
                     break;
                 }
-                frames.add("E|" + envelope.toWire());
+                frames.add("E|" + offer.ttlRemaining + "|" + offer.envelope.toWire());
+            }
+            // Room lines are offered the same way and addressed to nobody: whoever hears one may
+            // keep it, ignore it, or carry it further, and the signature decides what it is worth.
+            for (String line : store.pendingBroadcasts(now, 24)) {
+                if (frames.size() >= 84) {
+                    break;
+                }
+                frames.add("B|" + line);
             }
         }
         // Receipts: confirm what this node received so the sender stops offering it. Each is
@@ -1903,17 +1838,79 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
 
     @Override
     public synchronized boolean hasPendingData() {
-        // Only envelopes this node created or relays it holds are worth an urgent dial; a receipt
-        // or a profile frame can wait for the next ordinary cycle.
-        return store.pendingEnvelopeCount() > 0;
+        // Only envelopes this node created or relays it holds are worth an urgent dial, and the
+        // same goes for a room line still owed the air; a receipt or a profile frame can wait for
+        // the next ordinary cycle.
+        return store.pendingEnvelopeCount() > 0 || store.broadcastCount() > 0;
     }
 
-    private void handleEnvelope(String frame, long now) throws CryptoBox.CryptoException {
+    /**
+     * Acts on a room line heard from anybody at all, whether this phone is in that room or not.
+     *
+     * <p>Carrying and reading are separate questions, and this is where they are kept apart. A phone
+     * that is not in the room has already decided to pass the line on (the store holds what it owes
+     * the air); here it says so and stores nothing. A phone that is in the room reads the words only
+     * after the author's own key has checked the author's own signature, which is why a line from
+     * someone this phone has never met is carried and never shown.
+     */
+    private void handleRoomLine(String frame, long now) {
         if (frame.length() < 3) {
             return;
         }
-        Envelope envelope = Envelope.fromWire(frame.substring(2));
-        LocalStore.Received received = store.receiveEnvelope(envelope, now);
+        RoomLine line;
+        try {
+            line = RoomLine.decode(frame.substring(2));
+        } catch (IllegalArgumentException malformed) {
+            addEvent("Ignored an unreadable room line");
+            return;
+        }
+        LocalStore.Received received = store.receiveRoomLine(line, now);
+        String author = line.author();
+        if (received.kind == LocalStore.Received.MESSAGE) {
+            sawPeer(author, now);
+            publishProfileTo(author, now);
+            addEvent("Received a room message from " + shortId(author));
+            notifyIncoming(received.message);
+            return;
+        }
+        if (received.kind == LocalStore.Received.DUPLICATE) {
+            // Hearing a line twice means somebody else has it, so this phone can stop offering it.
+            store.dropBroadcast(line.messageId());
+            return;
+        }
+        if (received.kind == LocalStore.Received.STRANGER) {
+            // No key for the author, so nothing to check the words against: carried, never shown.
+            // Our own profile goes back, which is what lets the next line from them be read.
+            sawPeer(author, now);
+            publishProfileTo(author, now);
+            addEvent("Carried a signed line from " + shortId(author)
+                    + ", whose key is not here yet");
+            return;
+        }
+        if (received.kind == LocalStore.Received.FORGED) {
+            addEvent("Refused a line signed as " + shortId(author) + ": the signature did not fit");
+            return;
+        }
+        if (received.kind == LocalStore.Received.FOREIGN) {
+            addEvent("Carried a line in " + roomTitleOf(line.room().value())
+                    + " without reading it");
+            return;
+        }
+        if (received.kind == LocalStore.Received.BLOCKED) {
+            // Blocking is silence in both directions, and nothing about it is announced.
+            return;
+        }
+    }
+
+    private void handleEnvelope(String frame, long now) throws CryptoBox.CryptoException {
+        int firstBar = frame.indexOf('|');
+        int secondBar = firstBar < 0 ? -1 : frame.indexOf('|', firstBar + 1);
+        if (secondBar < 0) {
+            return;
+        }
+        int ttlRemaining = Integer.parseInt(frame.substring(firstBar + 1, secondBar));
+        Envelope envelope = Envelope.fromWire(frame.substring(secondBar + 1));
+        LocalStore.Received received = store.receiveEnvelope(envelope, now, ttlRemaining);
         String sender = envelope.senderIdHex();
         if (envelope.recipientIdHex().equals(vault.identityHash()) || received.isNew()) {
             // An envelope we could read, or one addressed to us, means its sender was here.
@@ -1941,15 +1938,16 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             handlePhotoFrame(sender, received.photoText, now);
             return;
         }
-        if (received.kind == LocalStore.Received.KEY) {
-            handleKeyFrame(received.keyFrame, sender);
+        if (received.kind == LocalStore.Received.STRANGER) {
+            // A room line from a phone whose key this phone does not hold: carried, never believed.
+            addEvent("Carried a signed line from " + shortId(sender) + ", whose key is not here yet");
             return;
         }
-        if (received.kind == LocalStore.Received.UNKEYED) {
-            // Stored nothing, acknowledged everything: a message this phone cannot open is not a
-            // message it understood, and pretending otherwise would leave a hole in the transcript.
-            addEvent("Could not read a message in " + roomTitleOf(received.unreadableRoom)
-                    + ": that room's key has not arrived yet");
+        if (received.kind == LocalStore.Received.FORGED) {
+            addEvent("Refused a line signed as " + shortId(sender) + ": the signature did not fit");
+            return;
+        }
+        if (received.kind == LocalStore.Received.FOREIGN) {
             return;
         }
         if (received.kind == LocalStore.Received.RELAYED) {
@@ -2114,12 +2112,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     GroupChat joined = record.chat().withJoin(sender);
                     store.clearInvite(record.id(), senderId);
                     store.putRoom(record.withChat(joined, record.namedAtMillis()));
-                    if (joined.sealed()) {
-                        // Only a private chat hands over a key. A room has none to hand over, and
-                        // sending one would be a key nobody is expected to use.
-                        handKeyToNewcomer(store.room(record.id()),
-                                Identity.fromIdentityHash(senderId), now);
-                    }
                     addEvent(shortId(senderId) + " joined " + joined.name());
                     RoomFrame announcement = RoomFrame.join(joined.id(), sender, now);
                     for (String member : record.joinedIds()) {
@@ -2188,7 +2180,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     store.clearInvite(record.id(), senderId);
                     store.putRoom(record.withChat(record.chat().withLeave(sender),
                             record.namedAtMillis()));
-                    rotateKeyIfNeeded(record.id(), now);
                     addEvent(shortId(senderId) + " left " + record.title());
                     notifyState();
                     return;
@@ -2201,7 +2192,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     Identity subject = frame.subject();
                     store.putRoom(record.withChat(record.chat().withLeave(subject),
                             record.namedAtMillis()));
-                    rotateKeyIfNeeded(record.id(), now);
                     if (subject.identityHash().equals(self)) {
                         addEvent("You were removed from " + record.title());
                     } else {
@@ -2217,191 +2207,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         } catch (IllegalStateException refused) {
             addEvent("Room frame refused: " + refused.getMessage());
         }
-    }
-
-    // ---- room keys ----
-    //
-    // A private room's key is minted by one phone and handed to the others inside an ordinary sealed
-    // envelope, one per person. Who mints is decided by RoomKeyRing.rotatorOf — the joined member with
-    // the lowest identity hash, computed from the room each phone already holds — so rotation needs no
-    // negotiation and cannot happen twice. The rules for when are in RoomKeyRotation; this is the
-    // plumbing that applies them.
-
-    /**
-     * The generations for a room, minting generation 0 when this phone is the one allowed to and the
-     * room has none.
-     *
-     * <p>A room founded by this version always has a key. This exists for the room that arrives without
-     * one: a phone restored from a 1.3.0 backup, or a room whose founding phone is gone before anybody
-     * spoke in it. In both cases the rotator sets the key once and the room is sealed from then on; the
-     * other members only read sealed lines once it reaches them.
-     */
-    private RoomKeyRing ensureRoomKey(String roomId) {
-        RoomKeyRing ring = store.roomRing(roomId);
-        if (ring != null) {
-            return ring;
-        }
-        RoomRecord record = store.room(roomId);
-        if (record == null || !record.isMember(vault.identityHash())) {
-            return null;
-        }
-        Identity rotator = RoomKeyRing.rotatorOf(record.chat());
-        if (rotator == null || !rotator.equals(vault.identity())) {
-            return null;
-        }
-        long now = now();
-        byte[] seed = new byte[RoomKey.KEY_BYTES];
-        random.nextBytes(seed);
-        RoomKeyRing minted = RoomKeyRing.founding(seed);
-        store.putRoomRing(roomId, minted, RoomKeyRotation.stamp(record.chat()));
-        int copies = handKeyToMembers(record, minted.current(), now);
-        addEvent("Set the key for " + record.title() + " (" + copies + " copies)");
-        return minted;
-    }
-
-    /**
-     * Hands the current generation to somebody who just joined, and to nobody else: what came before
-     * they arrived is not theirs to read, and giving them one generation is exactly that promise.
-     */
-    private void handKeyToNewcomer(RoomRecord record, Identity newcomer, long now) {
-        if (record == null) {
-            return;
-        }
-        RoomKeyRing ring = store.roomRing(record.id());
-        if (ring == null) {
-            addEvent("No key to hand " + shortId(newcomer.identityHash()) + " yet");
-            return;
-        }
-        if (handKeyTo(record.groupId(), ring.current(), newcomer.identityHash(), now)) {
-            handedKeyEpochs.put(record.id() + "|" + newcomer.identityHash(),
-                    Integer.valueOf(ring.currentEpoch()));
-            addEvent("Handed the key for " + record.title() + " to "
-                    + shortId(newcomer.identityHash()));
-        }
-    }
-
-    private boolean handKeyTo(GroupId room, RoomKey key, String peerId, long now) {
-        return sendFrameTo(peerId, RoomKeyFrame.of(room, key).encode(), now);
-    }
-
-    /**
-     * Hands the current generation to a member who slept through rotations.
-     *
-     * <p>A rotation only reaches the members who were in range at that moment. A member out of range
-     * keeps the generation they had, which means they cannot read a word written since -- and their own
-     * words are sealed under a key the rest of the room has moved past. Silence is not a departure, so
-     * their place is intact; this is where it becomes usable again. Only joined members inside this
-     * phone's own rooms are ever offered a key, once per generation, and a phone that left is never
-     * offered one.
-     */
-    private void handKeysIfBehind(String peerId, long now) {
-        for (RoomRecord record : store.rooms()) {
-            RoomKeyRing ring = store.roomRing(record.id());
-            if (ring == null) {
-                continue;
-            }
-            String slot = record.id() + "|" + peerId;
-            Integer recorded = handedKeyEpochs.get(slot);
-            int lastHanded = recorded == null ? KeyCatchUp.NEVER_HANDED : recorded.intValue();
-            if (!KeyCatchUp.shouldHand(ring, record, peerId, vault.identityHash(), lastHanded)) {
-                continue;
-            }
-            RoomKey current = KeyCatchUp.keyToHand(ring);
-            if (handKeyTo(record.groupId(), current, peerId, now)) {
-                handedKeyEpochs.put(slot, Integer.valueOf(KeyCatchUp.epochHanded(ring)));
-                addEvent("Handed the current key for " + record.title() + " to " + shortId(peerId));
-            }
-        }
-    }
-
-    /** Gives one generation to every other member. Returns how many phones it reached. */
-    private int handKeyToMembers(RoomRecord record, RoomKey key, long now) {
-        int sent = 0;
-        for (String member : record.joinedIds()) {
-            if (member.equals(vault.identityHash())) {
-                continue;
-            }
-            if (handKeyTo(record.groupId(), key, member, now)) {
-                sent++;
-            }
-        }
-        return sent;
-    }
-
-    /**
-     * Mints the next generation when, and only when, this phone is the rotator and the room has moved
-     * since the current key was built. A departure is the reason; a join is a hand-over instead.
-     *
-     * <p>The new generation is independent of the old one, so a phone that leaves never has the
-     * material for what comes after it, and the history it was part of stays readable on both sides.
-     */
-    private void rotateKeyIfNeeded(String roomId, long now) {
-        RoomRecord record = store.room(roomId);
-        if (record == null) {
-            return;
-        }
-        RoomKeyRing ring = store.roomRing(roomId);
-        if (!RoomKeyRotation.shouldRotateOnDeparture(record.chat(), vault.identity(), ring,
-                store.roomKeyStamp(roomId))) {
-            return;
-        }
-        byte[] seed = new byte[RoomKey.KEY_BYTES];
-        random.nextBytes(seed);
-        RoomKey next = RoomKey.fromMaterial(seed, ring.currentEpoch() + 1);
-        store.putRoomRing(roomId, ring.accept(next), RoomKeyRotation.stamp(record.chat()));
-        int copies = handKeyToMembers(record, next, now);
-        // One-based on screen and in the log alike: epoch 0 is the first key a room ever had, and a
-        // person reading "generation 1" in the members sheet must see the same number in the log.
-        addEvent("Rotated the key for " + record.title() + " to generation " + (next.epoch() + 1)
-                + " (" + copies + " copies)");
-    }
-
-    /**
-     * Acts on a generation another member handed over. Only a member of that room may change its key,
-     * and only a newer generation is adopted: an old frame is a duplicate or a replay, and going
-     * backwards would unseal messages this phone already has.
-     */
-    private void handleKeyFrame(RoomKeyFrame frame, String senderId) {
-        RoomRecord record = store.room(frame.room().value());
-        if (record == null) {
-            addEvent("Ignored a room key for a room this phone does not have");
-            return;
-        }
-        if (!record.isMember(senderId)) {
-            addEvent("Ignored a room key from outside " + record.title());
-            return;
-        }
-        RoomKeyRing ring = store.roomRing(record.id());
-        RoomKey key = frame.key();
-        if (!RoomKeyRotation.isNextGeneration(ring, key)) {
-            return;
-        }
-        RoomKeyRing next = ring == null
-                ? RoomKeyRing.restore(java.util.Collections.<RoomKey>singletonList(key))
-                : ring.accept(key);
-        store.putRoomRing(record.id(), next, RoomKeyRotation.stamp(record.chat()));
-        if (ring == null) {
-            addEvent("Received the key for " + record.title());
-        } else {
-            addEvent("Key for " + record.title() + " is now generation " + (key.epoch() + 1));
-        }
-        // Anything that arrived before this key was held rather than dropped, and is now readable
-        // without asking the other phone to send it again.
-        List<MessageRecord> recovered = store.flushHeld(next, now());
-        if (!recovered.isEmpty()) {
-            addEvent("Read " + recovered.size() + (recovered.size() == 1 ? " message" : " messages")
-                    + " in " + record.title() + " that had been waiting for this key");
-        }
-        notifyState();
-    }
-
-    /**
-     * Which generation of a room's key this phone holds, or -1 when it holds none. Counting from one on
-     * screen: "generation 1" is the first key a room ever had, which is the number a person expects.
-     */
-    public synchronized int roomKeyGeneration(String roomId) {
-        RoomKeyRing ring = store.roomRing(roomId);
-        return ring == null ? -1 : ring.currentEpoch();
     }
 
     private RoomRecord requireRoom(String roomId) {
@@ -2532,18 +2337,13 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     }
 
     /**
-     * A message id: 32 hexadecimal characters from the envelope's own id, 64 from older builds, or a
-     * UUID from a store that mints them.
+     * A message id: 32 hexadecimal characters, minted by the sender and never by anybody else.
      *
-     * <p>Receipts name the message they confirm, so checking that name against the identity rule
-     * rejected every receipt this app produced: the frame was thrown out as malformed and a sender
-     * never learned its message had arrived. Both forms are accepted, because a store written by an
-     * older release still holds the older ones.
+     * <p>Receipts name the message they confirm, so a receipt for anything that is not one of these is
+     * malformed rather than a receipt this app cannot read.
      */
     private static boolean validMessageId(String id) {
-        return id != null && (id.matches("[0-9a-f]{32}")
-                || id.matches("[0-9a-f]{64}")
-                || id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"));
+        return id != null && id.matches("[0-9a-f]{32}");
     }
 
     private static long parseLong(String value) {

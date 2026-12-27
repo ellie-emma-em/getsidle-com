@@ -15,17 +15,17 @@ import java.util.Map;
  *   <li>{@link Kind#BROADCAST} — the open room. Its membership is proximity: everyone reachable is in
  *       it, which is why it has no invites, no departures and no rename. It carries a display name
  *       that is fixed by the protocol, and its traffic is deliberately readable by the whole room.
- *   <li>{@link Kind#PRIVATE} — a private chat between two people. It has an invitation ledger, a
- *       consent handshake, a key the two of them exchange, and sealed traffic. It ends when one of
- *       them leaves or blocks the other. Two is the whole point, not a default: a third person
- *       cannot be joined to it, only invited to a room instead.
+ *   <li>{@link Kind#PRIVATE} — a private chat between two people. It has an invitation ledger and a
+ *       consent handshake, and everything said in it travels sealed between the two of them. It ends
+ *       when one of them leaves or blocks the other. Two is the whole point, not a default: a third
+ *       person cannot be joined to it, only invited to a room instead.
  *   <li>{@link Kind#ROOM} — a named room for any number of people. Anyone may join and anyone may
  *       leave, without asking: a room is a channel, not a conversation. It has no key at all, so
  *       nobody can be told that its traffic is private, and its name may be changed by any member.
  * </ul>
  *
  * <p>A room of two people is still a room, and a private chat of two is still a private chat: the
- * difference is what was made, not how many people are in it. That is why {@link #sealed()} asks the
+ * difference is what was made, not how many people are in it. That is why {@link #isDirect()} asks the
  * kind rather than counting members — counting is how the two got confused before.
  *
  * <p>What a room is called never identifies it. {@link GroupId} does, and it never changes, so a
@@ -165,17 +165,13 @@ public final class GroupChat {
     }
 
     /**
-     * True when this room's traffic is sealed under a key its members exchanged — that is, when it is
-     * a private chat between two people.
+     * True for a conversation with one person, which is the only thing sealed on the wire.
      *
-     * <p>A room of any size answers false, including a room of two. There is nothing to seal a
-     * channel with, and pretending otherwise is what the earlier count-based rule did: it told two
-     * people in a room that they were having a private conversation. They were not; they were in a
-     * room. A private chat is a different object, made by inviting one person and having them
-     * accept.
+     * <p>It asks the kind rather than counting members, because counting is how a room of two was
+     * once mistaken for a private chat, and a room has no key at any size.
      */
-    public boolean sealed() {
-        return kind == Kind.PRIVATE && joinedCount() <= PRIVATE_CHAT_SIZE;
+    public boolean isDirect() {
+        return kind == Kind.PRIVATE;
     }
 
     /**

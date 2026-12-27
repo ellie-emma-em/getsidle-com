@@ -40,7 +40,7 @@ public final class PeerProfileTests {
         rssiBecomesOneOfFourBuckets();
         aRadioBucketIsClampedRatherThanTrusted();
         aFreshMeasurementReadsNearestUntilSomethingArrives();
-        aNameIsShownOnlyOnceItHasBeenChecked();
+        aNameIsShownBecauseItWasChecked();
         aNameSurvivesSightingsNewInterestsAndTheOldValue();
     }
 
@@ -171,22 +171,19 @@ public final class PeerProfileTests {
         });
     }
 
-    private static void aNameIsShownOnlyOnceItHasBeenChecked() {
-        test("a name is shown only once the signature behind it has been checked", new Harness.CheckedRunnable() {
+    private static void aNameIsShownBecauseItWasChecked() {
+        test("a name reaches a profile only after the signature behind it was checked", new Harness.CheckedRunnable() {
             public void run() {
                 PeerProfile bare = profile();
                 assertFalse(bare.hasVerifiedName(), "a peer that has said nothing has no name");
                 assertEquals("", bare.username());
-                PeerProfile unchecked = bare.withName("Ruth", "", 6_000L, false);
-                assertEquals("Ruth", unchecked.username(), "the claim is kept so a later check can fill it in");
-                assertFalse(unchecked.hasVerifiedName(), "an unchecked name is never shown");
-                PeerProfile checked = bare.withName("Ruth", "sha256-of-a-portrait", 6_000L, true);
+                PeerProfile checked = bare.withName("Ruth", "sha256-of-a-portrait", 6_000L);
                 assertTrue(checked.hasVerifiedName(), "a checked name is what a screen shows");
                 assertEquals("sha256-of-a-portrait", checked.photoDigest());
                 assertEquals(Long.valueOf(6_000L), Long.valueOf(checked.profileAtMillis()));
                 assertEquals(bare.identityHash(), checked.identityHash(),
                         "recording a name changes nothing about who the peer is");
-                assertFalse(bare.withName("", "", 6_000L, true).hasVerifiedName(),
+                assertFalse(bare.withName("", "", 6_000L).hasVerifiedName(),
                         "an empty name is not a name even when a signature covers it");
             }
         });
@@ -196,7 +193,7 @@ public final class PeerProfileTests {
         test("a name survives a later sighting and new interests, and the value it came from is untouched",
                 new Harness.CheckedRunnable() {
                     public void run() {
-                        PeerProfile named = profile().withName("Ruth", "", 6_000L, true);
+                        PeerProfile named = profile().withName("Ruth", "", 6_000L);
                         PeerProfile seen = named.withSeen(9_000L, 1, true);
                         assertEquals("Ruth", seen.username());
                         assertTrue(seen.hasVerifiedName());
