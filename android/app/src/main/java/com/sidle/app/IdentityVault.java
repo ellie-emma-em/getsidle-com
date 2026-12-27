@@ -107,6 +107,31 @@ public final class IdentityVault {
         }
     }
 
+    /**
+     * An identity held entirely in memory, for JVM tests: no keystore and no preferences, so two
+     * phones can be stood up without a device. Signing, agreement and local encryption are the real
+     * ones — only where the keys live differs. A phone's identity always comes from {@link #load}.
+     */
+    IdentityVault(KeyPair pair) {
+        if (pair == null) {
+            throw new NullPointerException("An identity needs a key pair");
+        }
+        this.wrapAlias = "";
+        this.preferences = null;
+        try {
+            KeyGenerator generator = KeyGenerator.getInstance("AES");
+            generator.init(256);
+            this.wrapKey = generator.generateKey();
+        } catch (Exception failure) {
+            throw new IllegalStateException("AES is required", failure);
+        }
+        this.privateKey = pair.getPrivate();
+        this.publicKey = pair.getPublic();
+        this.publicKeyBytes = publicKey.getEncoded();
+        this.identityHash = sha256Hex(publicKeyBytes);
+        this.identity = Identity.fromIdentityHash(identityHash);
+    }
+
     /** Flattens a failure's cause chain so the fatal screen and the log name the real cause. */
     static String describe(Throwable failure) {
         StringBuilder text = new StringBuilder();

@@ -113,42 +113,19 @@ public final class RoomRecord {
     }
 
     /** Rebuilds a private chat from stored parts, for blobs written before rooms had a kind. */
-    public static RoomRecord restore(String roomId, String name, long createdAtMillis,
-            long namedAtMillis, String invitedBy, Map<Identity, GroupChat.Membership> members) {
-        return restore(roomId, name, GroupChat.Kind.PRIVATE.name(), createdAtMillis,
-                namedAtMillis, invitedBy, members);
-    }
-
     /**
      * Rebuilds a record from stored parts, which is only ever done through the core's rules.
      *
-     * <p>The kind is read back rather than assumed. An unknown or missing name falls back to a
-     * private chat, and a private chat that somehow holds more than two joined people is restored as a
-     * room instead: that shape only ever came from the version that decided by counting, and calling
-     * it a private chat now would claim an encryption it does not have.
+     * <p>The kind is read back, never assumed and never inferred from a head count: a room of two is
+     * a room, and only a private chat is sealed. A blob with no kind, or a kind nobody wrote, is not
+     * a conversation this version can stand behind.
      */
     public static RoomRecord restore(String roomId, String name, String kindName,
             long createdAtMillis, long namedAtMillis, String invitedBy,
             Map<Identity, GroupChat.Membership> members) {
-        GroupChat.Kind kind = GroupChat.Kind.PRIVATE;
-        if (GroupChat.Kind.ROOM.name().equals(kindName)) {
-            kind = GroupChat.Kind.ROOM;
-        }
-        if (kind == GroupChat.Kind.PRIVATE && joined(members) > GroupChat.PRIVATE_CHAT_SIZE) {
-            kind = GroupChat.Kind.ROOM;
-        }
-        GroupChat chat = GroupChat.restore(GroupId.of(roomId), kind, name, members);
+        GroupChat chat = GroupChat.restore(GroupId.of(roomId), GroupChat.Kind.valueOf(kindName),
+                name, members);
         return new RoomRecord(chat, createdAtMillis, namedAtMillis, invitedBy);
-    }
-
-    private static int joined(Map<Identity, GroupChat.Membership> members) {
-        int count = 0;
-        for (GroupChat.Membership state : members.values()) {
-            if (state == GroupChat.Membership.JOINED) {
-                count++;
-            }
-        }
-        return count;
     }
 
     private static List<String> hashes(List<Identity> members) {

@@ -155,11 +155,12 @@ public final class RoomRecordTests {
                 members.put(host, GroupChat.Membership.JOINED);
                 members.put(guest, GroupChat.Membership.INVITED);
                 RoomRecord restored = RoomRecord.restore(GroupId.fromSeed("study room").value(),
-                        "Study", 1_000L, 2_000L,
+                        "Study", GroupChat.Kind.ROOM.name(), 1_000L, 2_000L,
                         host.identityHash(), members);
                 assertEquals("Study", restored.title());
                 assertEquals(GroupId.fromSeed("study room").value(), restored.id());
-                assertFalse(restored.chat().isOpen(), "a restored room is private, never the open room");
+                assertFalse(restored.chat().isOpen(), "a restored room is a named room, never the open room");
+                assertTrue(restored.chat().isRoom(), "the kind came back from storage, not from a count");
                 assertEquals(Integer.valueOf(1), Integer.valueOf(restored.joinedIds().size()));
                 assertEquals(Integer.valueOf(1), Integer.valueOf(restored.invitedIds().size()));
                 assertEquals(host.identityHash(), restored.invitedBy());

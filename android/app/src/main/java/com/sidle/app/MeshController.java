@@ -917,9 +917,9 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     }
 
     /**
-     * Starts a private chat: two people, an invitation, and a key they exchange. This is the only
-     * thing in the app that is sealed, and it is sealed because exactly one person was asked and
-     * answered. There is no third seat to offer.
+     * Starts a private chat: two people, an invitation and an answer. This is the only thing in the
+     * app that is sealed, and it is sealed because exactly one person was asked and answered. There
+     * is no third seat to offer.
      */
     public synchronized String createPrivateChat(String name, String peerId) {
         if (peerId == null || !validId(peerId) || peerId.equals(vault.identityHash())) {
@@ -1234,7 +1234,10 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             return;
         }
         if (store.setBlocked(peerId, true)) {
-            addEvent("Blocked " + shortId(peerId));
+            // Blocking ends the direct-message conversation, not just future frames: the private
+            // chat, its transcript and anything of theirs still queued all go.
+            store.endDirectChatWith(peerId);
+            addEvent("Blocked " + shortId(peerId) + ", conversation ended");
             notifyState();
         }
     }
@@ -1791,26 +1794,14 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     }
 
     /**
-     * A receipt, either the signed form {@code A|<wire id>|<acker>|<signature>} or the bare
-     * {@code A|<wire id>} an older build sends for a direct message.
+     * A receipt: {@code A|<wire id>|<acker>|<signature>}, and no other form.
      *
-     * <p>The signed form is checked against the public key this phone already holds for the
-     * acker, so a receipt cannot be claimed by a third phone. A receipt that cannot be attributed
-     * is dropped and logged rather than counted, because a count nobody can defend is worse than
-     * no count.
+     * <p>The signature is checked against the public key this phone already holds for the acker, so
+     * a receipt cannot be claimed by a third phone. A receipt that cannot be attributed is dropped
+     * and logged rather than counted, because a count nobody can defend is worse than no count.
      */
     private void handleAcknowledgement(String frame, long now) {
         String[] fields = frame.split("\\|", -1);
-        if (fields.length == 2) {
-            String messageId = fields[1].trim();
-            if (!validMessageId(messageId)) {
-                throw new IllegalArgumentException("Acknowledgement id");
-            }
-            if (store.markDelivered(messageId)) {
-                addEvent("Delivered: " + shortId(messageId));
-            }
-            return;
-        }
         if (fields.length != 4) {
             throw new IllegalArgumentException("Acknowledgement field count");
         }
@@ -1830,7 +1821,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         }
         sawPeer(acker, now);
         if (store.applyReceipt(wireId, acker, now)) {
-            addEvent("Receipt from " + shortId(acker));
+            addEvent("Receipt from " + displayName(acker));
         }
     }
 
@@ -1864,6 +1855,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             addEvent("Ignored an unreadable room line");
             return;
         }
+        int queuedBefore = store.broadcastCount();
         LocalStore.Received received = store.receiveRoomLine(line, now);
         String author = line.author();
         if (received.kind == LocalStore.Received.MESSAGE) {
@@ -1879,12 +1871,13 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             return;
         }
         if (received.kind == LocalStore.Received.STRANGER) {
-            // No key for the author, so nothing to check the words against: carried, never shown.
-            // Our own profile goes back, which is what lets the next line from them be read.
+            // No key for the author, so nothing to check the words against: carried if it still
+            // has forwards left, never shown. Our own profile goes back, which is what lets the
+            // next line from them be read.
             sawPeer(author, now);
             publishProfileTo(author, now);
-            addEvent("Carried a signed line from " + shortId(author)
-                    + ", whose key is not here yet");
+            addEvent((store.broadcastCount() > queuedBefore ? "Carried" : "Heard, too old to carry")
+                    + " a signed line from " + shortId(author) + ", whose key is not here yet");
             return;
         }
         if (received.kind == LocalStore.Received.FORGED) {
@@ -1939,8 +1932,9 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             return;
         }
         if (received.kind == LocalStore.Received.STRANGER) {
-            // A room line from a phone whose key this phone does not hold: carried, never believed.
-            addEvent("Carried a signed line from " + shortId(sender) + ", whose key is not here yet");
+            // A room line from a phone whose key this phone does not hold: never believed, and
+            // carried only if it still has forwards left, which the store has already decided.
+            addEvent("Heard a signed line from " + shortId(sender) + ", whose key is not here yet");
             return;
         }
         if (received.kind == LocalStore.Received.FORGED) {

@@ -389,7 +389,14 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         if (message.incoming()) {
             return clock;
         }
-        return UiText.deliveryWord(message.state()) + " \u00b7 " + clock;
+        String word = UiText.deliveryWord(message.state());
+        if (!roomMode() && MessageRecord.STATE_DELIVERED.equals(message.state())) {
+            // Who confirmed is part of the receipt, not a guess: a private chat's receipt only
+            // counts when it is signed by the phone the message was addressed to, so the name
+            // beside "delivered" is the name of the phone that answered.
+            return word + " \u00b7 " + controller.displayName(peerId) + " \u00b7 " + clock;
+        }
+        return word + " \u00b7 " + clock;
     }
 
     /**
@@ -656,6 +663,8 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
                         controller.unblock(peerId);
                     } else {
                         controller.block(peerId);
+                        // The conversation is over, so its screen is too.
+                        finish();
                     }
                 }))
                 .show();

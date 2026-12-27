@@ -3,10 +3,12 @@ package com.sidle.app;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import com.sidle.protocol.core.GroupChat;
 import com.sidle.protocol.core.RoomRecord;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -22,9 +24,8 @@ import org.robolectric.annotation.Config;
  * private — a seal the sender never asked for, on a room anybody can join. The kind is written down, read
  * back, and never guessed from a count.
  *
- * <p>Old blobs are the exception, and they get the honest reading: a blob with no kind at all that holds
- * three or more joined people can only have come from the count-based version, and it is restored as a
- * room. A blob with two people keeps the private chat it says it is.
+ * <p>Nothing is guessed. A blob with no kind, or a kind nobody wrote, is refused rather than read as
+ * one conversation or the other: privacy is not something to infer from a head count.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -79,24 +80,26 @@ public final class RoomKindStorageTest {
     }
 
     @Test
-    public void aBlobWithNoKindIsReadAsWhatItCanOnlyHaveBeen() throws Exception {
-        RoomRecord old = LocalStore.restoreRoom(blob(null, 4));
-        assertEquals("three or more joined people can only have been a channel",
-                GroupChat.Kind.ROOM, old.chat().kind());
-        assertFalse(old.chat().isDirect());
-
-        RoomRecord pair = LocalStore.restoreRoom(blob(null, 2));
-        assertEquals(GroupChat.Kind.PRIVATE, pair.chat().kind());
-        assertTrue(pair.chat().isDirect());
+    public void aBlobWithNoKindIsNotGuessedAt() throws Exception {
+        try {
+            LocalStore.restoreRoom(blob(null, 4));
+            fail("a missing kind is not a licence to guess a conversation's privacy");
+        } catch (Exception expected) {
+            assertTrue(expected instanceof JSONException
+                    || expected instanceof IllegalArgumentException);
+        }
     }
 
     @Test
-    public void anUnknownKindFallsBackToTheSealedOne() throws Exception {
-        // A name this version does not know is not a licence to call a conversation a channel: the
-        // sealed reading is the one that refuses to promise less privacy than was asked for.
-        RoomRecord odd = LocalStore.restoreRoom(blob("SOMETHING_NEW", 2));
-        assertEquals(GroupChat.Kind.PRIVATE, odd.chat().kind());
-        assertTrue(odd.chat().isDirect());
+    public void anUnknownKindIsRefusedRatherThanRenamed() throws Exception {
+        try {
+            LocalStore.restoreRoom(blob("SOMETHING_NEW", 2));
+            fail("an unreadable kind is not a private chat by default");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage() != null);
+        } catch (JSONException alsoRefused) {
+            assertTrue(alsoRefused.getMessage() != null);
+        }
     }
 
     @Test
