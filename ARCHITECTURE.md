@@ -1,11 +1,11 @@
 # Sidle architecture
 
-Sidle is a messaging app for phones that meet in the same place. Every line travels phone to phone over
-Bluetooth and Wi-Fi: there is no server, no account and no registry. The person you talk to is a key.
+Sidle is messaging between phones in the same place, carried phone to phone over Bluetooth and Wi-Fi.
+There is no server, no account and no registry. A correspondent is a key.
 
-This is the root document: the model, the vocabulary, and the rules the code, the Android app and the
-public site obey. Rules are numbered so a test, a review or a sub-document can cite them.
-Sub-documents specify one part more precisely and never contradict this one.
+This is the root document. It fixes the vocabulary and the rules. Every rule is numbered and citable
+from a test, a review or a sub-document. Sub-documents specify one part more precisely and never
+contradict this one.
 
 ## 1. The model
 
@@ -33,14 +33,7 @@ flowchart LR
     Private -->|"is the whole of"| Chat
 ```
 
-A person owns one thing: their key pair, created once. Everything else the system holds is either
-computed from an id or inferred from messages that arrived.
-
 ## 2. Arrival
-
-A private message carries its author's public key, so a stranger can write to this phone and be verified
-on arrival. A public message carries none, and is read only from authors this phone can already verify,
-which makes the room's membership a record of who actually wrote.
 
 ```mermaid
 flowchart TD
@@ -57,129 +50,135 @@ flowchart TD
     Member -->|"no"| Carry["Carried on, within hop, age and queue limits"]
 ```
 
-**I1 · Verification comes before everything.** No message is stored, shown, acknowledged or carried
-before its author's key, its signature and its addressee have been checked. The order is the diagram
-above, without exception.
+**I1 · A private message carries its author's public key; a public message carries none.**
 
-**I2 · Every line is signed by its author** with the key that hashes to the author's id, and relaying
-never rewrites a signature.
+**I2 · A public message is read only from authors this phone can already verify.**
 
-**I3 · Attribution is unforgeable; words are not.** Anyone can retype a message and sign it as their
-own, and nothing prevents that. What no one can do is appear to be another id: a re-signed copy carries
-the copyist's id, an unsigned copy is dropped, and a sealed message cannot be republished by a phone
-that carried it, because that phone never held the key that opens it.
+**I3 · Verification precedes storage, display, acknowledgement and relay**, in the order of the diagram.
 
-**I4 · Dropping is silent.** A rejected line produces no reply, no diagnostic and no retry, and a
-rejection repeated for the same reason is logged once.
+**I4 · A line that fails a check is dropped**, never shown and never carried.
+
+**I5 · Dropping is silent:** no reply, no diagnostic, no retry; a rejection repeated for the same reason
+is logged once.
+
+**I6 · Every line carries its author's signature, and relaying never rewrites it.**
+
+**I7 · Attribution is unforgeable and words are not.** A retyped and re-signed message is the copyist's; an
+unsigned copy is dropped; a sealed message cannot be republished by a carrying phone.
 
 ## 3. Identity
 
-**I5 · An id is the SHA-256 hash of the person's public key**, 64 hex characters, and the two are
-interchangeable: anyone holding the key can check that the id is right. An id needs no authority and no
-directory. Shorter forms are display only.
+**I8 · An id is the SHA-256 hash of the person's public key**, 64 hex characters; shorter forms are
+display only.
 
-**I6 · A key pair is created once and kept.** It is never replaced, rotated or reissued, and no protocol
-detects or announces a change of key. A reinstall is a new person with a new id: the new conversation
-starts naturally, and the old one goes cold without being marked. There is no succession, no recovery
-and no transfer.
+**I9 · An id needs no authority and no directory:** anyone holding the key can check it.
 
-**I7 · A name is derived from the id and never sent.** Words are picked out of a fixed word list by the
-bytes of the id, so every phone computes the same name without exchanging anything. There is no name to
-claim, sign, sequence or reconcile, and no history to keep.
+**I10 · A key pair is created once and kept:** never replaced, rotated or reissued, and no protocol
+detects or announces a change of key.
 
-**I8 · A picture is derived from the id the same way, and drawn where it is shown.** No picture is
-transmitted, requested, approved or cached from a peer, so a picture adds nothing to what a phone
-already knows.
+**I11 · A reinstall is a new person.** The old conversation goes cold unmarked; there is no succession,
+recovery or transfer.
 
-**I9 · Derivation is a pure function and it is pinned.** Name and picture depend on nothing but the id
-and a fixed word list or drawing rule, so any phone, any version and any test produce identical output.
-Both are pinned by fixed input-output pairs, because changing the rule would silently rename and redraw
-every person on every phone.
+**I12 · A name is derived from the id and never sent:** words taken from a fixed word list by the bytes of
+the id, with no name to claim, sign, sequence or keep a history of.
 
-**I10 · The first message from an id is recorded as first contact.** The record means this id had not
-written to this phone before. It is decided by this phone from its own store and never announced.
+**I13 · A picture is derived from the id the same way and drawn where it is shown:** never transmitted,
+requested, approved or cached.
+
+**I14 · Derivation is a pure function pinned by fixed input-output pairs.** A change to the word list or
+the drawing rule renames and redraws every person, and is not a change to make.
+
+**I15 · The first message from an id is recorded as first contact**, decided by this phone from its own
+store and never announced.
 
 ## 4. The room
 
-**I11 · The room is plain text.** Its messages are signed and not sealed, readable by anyone in range
-and by any phone that carries them. Treating its content as private is a defect.
+**I16 · The room is plain text:** signed, not sealed, readable by anyone in range and by any carrying
+phone.
 
-**I12 · There is one room and every phone has it.** Its id is
-`00000000-0000-0000-0000-000000000000`, it has no name, and it is never created, joined or left.
+**I17 · Treating its content as private is a defect.**
 
-**I13 · The room has no roster.** Its members on a phone are the ids whose messages that phone has read
-there, plus itself. That list is local inference: it differs per phone, it is never announced, never
-agreed and never authoritative, and it can never gate access to anything.
+**I18 · There is one room and every phone has it**, id `00000000-0000-0000-0000-000000000000`, no name,
+never created, joined or left.
 
-**I14 · Presence is silence.** A phone that stops hearing an id stops listing it, and nothing is said in
-either direction. Nobody can be removed from the room by anyone else, and nobody can be kept out of it.
+**I19 · The room has no roster.** Its members on a phone are the ids whose messages that phone has read
+there, plus itself.
 
-**I15 · Blocking a person removes them.** A blocked id's messages are dropped and the id stops appearing
-as a member of the room on this phone.
+**I20 · That list is local inference:** per phone, never announced, never agreed, never authoritative,
+never gating.
+
+**I21 · Presence is silence.** A phone that stops hearing an id stops listing it, and nothing is said
+either way.
+
+**I22 · Nobody can remove another person from the room, and nobody can be kept out of it.**
+
+**I23 · Blocking a person drops their messages and removes them from every list on this phone.**
 
 ## 5. Private chats
-
-**I16 · A private chat is a pair, not an object.** It is the conversation between this phone and one
-other id. It has no id, no seats, no roster, no invitation, acceptance or revocation, and nothing on the
-wire names it. The id of the other person is the whole identity of the chat.
 
 ```mermaid
 sequenceDiagram
     participant A as Alice
     participant B as Bob
     A->>B: private message, sealed to Bob, signed by Alice
-    Note over B: verified from the carried key, so the first contact is marked<br/>and nothing is sent back
+    Note over B: verified from the carried key; first contact marked, nothing sent back
     Note over B: accepting means not dropping Alice from now on
     B->>A: reply, sealed to Alice
     Note over A: the reply is the only acknowledgement that exists
 ```
 
-**I17 · Exactly two people are in it, always.** A third person can never join, be added, or read what
-the pair exchange. No one can be invited into a private chat, and no one can be pushed out of one.
+**I24 · A private chat is a pair, not an object:** the conversation between this phone and one other id,
+whose id is the whole identity of the chat.
 
-**I18 · A private message is sealed and signed:** sealed so only the addressee can read it, signed so
-the addressee knows who wrote it. A message that is not both is not a private message.
+**I25 · It has no id, no seats, no roster, no invitation, acceptance or revocation, and nothing on the
+wire names it.**
 
-**I19 · A private chat begins with the first private message.** Accepting a correspondent means not
-dropping them; declining means dropping them, and is local and silent.
+**I26 · Exactly two people, always.** A third can never join, be added, or read what the pair exchange;
+no one can be invited in or pushed out.
 
-**I20 · A reply is the only acknowledgement that exists.** The sender learns that a message arrived when
-the other person writes back, and in no other way. A message and a reply may cross, and each side keeps
-what it received.
+**I27 · A private message is sealed to the addressee and signed by its author.** A message that is not
+both is not a private message.
 
-**I21 · Revoking a private chat means blocking the person.** There is nothing to tear down, because the
-chat is not an object: blocking stops the messages and the conversation stays as history. No
-notification is sent either way.
+**I28 · A private chat begins with the first private message.**
 
-**I22 · There are no receipts, in private chats or in the room.** No message causes a frame whose only
-content is that another message was seen. After sending, the only evidence a sender has is seeing that
-person in range.
+**I29 · Accepting a correspondent means not dropping them; declining means dropping them**, locally and
+silently.
 
-**I23 · The room never becomes a private chat and a private chat never becomes the room.**
+**I30 · A reply is the only acknowledgement.** A message and a reply may cross, and each side keeps what
+it received.
+
+**I31 · Revoking means blocking:** nothing is torn down, the conversation stays as history, and no
+notification is sent.
+
+**I32 · There are no receipts anywhere.** No message causes a frame whose only content is that another
+message was seen.
+
+**I33 · After sending, the only evidence a sender has is seeing that person in range.**
+
+**I34 · The room never becomes a private chat and a private chat never becomes the room.**
 
 ## 6. Confidentiality
 
-A body is sealed with hybrid key agreement, an ephemeral P-256 exchange and an ML-KEM-768 encapsulation
-feeding AES-256-GCM, so a quantum adversary who records traffic now cannot read it later. The sender
-signs the envelope, and authenticity is held to the same standard; the signature scheme is fixed in the
-crypto sub-document.
+**I35 · Bodies are sealed with hybrid key agreement:** an ephemeral P-256 exchange and an ML-KEM-768
+encapsulation into AES-256-GCM. Recorded traffic does not become readable later.
 
-The identity key signs and lives as long as the id. Bodies are sealed to a separate receive key that is
-minted on a fixed cadence and erased when it can no longer open anything, which is what makes past
-traffic unreadable after a phone is taken.
+**I36 · The sender signs the envelope.** Authenticity is held to the same standard as confidentiality;
+the signature scheme is fixed in the crypto sub-document.
 
-**I24 · The identity key signs and never decrypts.** It is kept out of the path that opens bodies:
-nothing is ever sealed to it, and no body can be opened with it.
+**I37 · The identity key signs and never decrypts:** nothing is sealed to it and no body is opened with
+it.
 
-**I25 · Bodies are sealed to a receive key that rotates.** Each person publishes signed receive keys, one
-generation at a time, so the key that opens a message is never the key that opened earlier traffic.
+**I38 · Bodies are sealed to a separate receive key that rotates.** The key that opens a message never
+opened earlier traffic.
 
-**I26 · A receive key is destroyed when the messages it can open can no longer arrive.** Generations are
-minted on a fixed cadence and kept only for the message lifetime, so the number held is bounded by
-those two values. Dropping a generation erases its private half.
+**I39 · A receive key is destroyed when the messages it can open can no longer arrive.** Generations are
+minted on a fixed cadence, kept for the message lifetime, and erased on drop.
 
-**I27 · Forward secrecy is bounded by the message lifetime.** A phone captured now opens only the
-traffic whose keys still exist on it, and nothing older, because those keys exist nowhere else.
+**I40 · Forward secrecy is bounded by the message lifetime.** A captured phone opens only the traffic
+whose keys still exist on it.
+
+**I41 · Sealing fails closed:** no clear-text fallback, and an unsealed message is never presented as
+private.
 
 ```mermaid
 flowchart LR
@@ -195,31 +194,26 @@ flowchart LR
     Keep -->|"generation expires"| Gone
 ```
 
-**I28 · Sealing fails closed.** If a receive key cannot be established, the body is not sent in the
-clear and the message is not downgraded. An unsealed message is never presented as a private one.
+## 7. Transit
 
-## 7. Transit and bounds
+**I42 · A phone carries lines it did not write**, within a fixed budget of hops, age and queue; past it
+the line is dropped.
 
-A phone carries lines it did not write for a hop or two, so a message can cross a room whose sender is
-out of range of the recipient. Delivery is never promised, never confirmed and never retried on the
-sender's behalf.
+**I43 · Delivery is never promised, never confirmed, never retried on the sender's behalf.**
 
-**I29 · Store-and-forward is bounded.** A carried line is relayed only within a fixed budget of hops, age
-and queue, and is dropped past it.
+**I44 · There is no server, no account and no directory.** A phone holds everything it knows.
 
-**I30 · There is no server, no account and no directory.** A phone holds everything it knows, and a
-reinstall begins empty.
-
-**I31 · Every collection a phone keeps is bounded and evicts by policy**, never by growth. Lines, private
-messages per correspondent, receive key generations and blocked ids each have a fixed size, and each
-size is fixed by the sub-document that owns it.
+**I45 · Every collection is bounded and evicts by policy, never by growth.** Each size is fixed by the
+sub-document that owns it.
 
 ## 8. Testability
 
-**I32 · Nothing durable is written outside the vault.** Keys live in the Android keystore behind one
+**I46 · Nothing durable is written outside the vault:** keys live in the Android keystore behind one
 vault interface.
 
-**I33 · One stateful seam per capability.** Storage, radio, clock, randomness and the vault each sit
-behind an interface the stateless rules depend on, so a rule is tested by substituting state and
-nothing else. Every rule above is checkable without hardware, and the build fails if a suite reports
-nothing.
+**I47 · One stateful seam per capability:** storage, radio, clock, randomness and the vault.
+
+**I48 · A rule is tested by substituting state and nothing else**, and every rule is checkable without
+hardware.
+
+**I49 · The build fails if a suite reports nothing.**
