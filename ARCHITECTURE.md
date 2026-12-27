@@ -101,7 +101,8 @@ phone.
 **I17 · Treating its content as private is a defect.**
 
 **I18 · There is one room and every phone has it**, id `00000000-0000-0000-0000-000000000000`, no name,
-never created, joined or left.
+never created, joined or left. A room id is a label, not the hash of a key, and there is no room key:
+nothing is sealed to a room and no key speaks for one.
 
 **I19 · The room has no roster.** Its members on a phone are the ids whose messages that phone has read
 there, plus itself.
