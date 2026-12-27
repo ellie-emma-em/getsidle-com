@@ -183,7 +183,7 @@ public final class GroupModelTests {
                         Identity founder = who("founder");
                         Identity guest = who("guest");
                         Identity third = who("third");
-                        GroupChat chat = GroupChat.createPrivate(room(), "Room", founder)
+                        GroupChat chat = GroupChat.createRoom(room(), "Room", founder)
                                 .withInvite(guest).withInvite(third)
                                 .withJoin(guest).withJoin(third);
                         Harness.assertEquals(3, chat.joinedCount());
@@ -239,7 +239,7 @@ public final class GroupModelTests {
                         Identity me = who("me");
                         Identity friend = who("friend");
                         Identity blocker = who("blocker");
-                        GroupChat chat = GroupChat.createPrivate(room(), "Room", me)
+                        GroupChat chat = GroupChat.createRoom(room(), "Room", me)
                                 .withInvite(friend).withJoin(friend)
                                 .withInvite(blocker).withJoin(blocker);
                         Harness.assertEquals(2,

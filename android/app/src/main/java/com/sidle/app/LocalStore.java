@@ -55,6 +55,8 @@ public final class LocalStore {
     /** How long an acknowledgement keeps being repeated, in case the first exchange failed. */
     private static final long ACK_LIFETIME_MILLIS = 120_000L;
     private static final int MAX_PENDING_ACKS = 512;
+    /** The longest receipt frame this phone will restore from its own encrypted state. */
+    private static final int MAX_ACK_BYTES = 512;
     /** How many local groups are worth keeping; beyond this the list stops being a shortlist. */
     private static final int MAX_GROUPS = 12;
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -65,7 +67,17 @@ public final class LocalStore {
     private final LinkedHashSet<String> interests = new LinkedHashSet<String>();
     private final ArrayList<MessageRecord> messages = new ArrayList<MessageRecord>();
     private final LinkedHashMap<String, String> envelopes = new LinkedHashMap<String, String>();
-    private final LinkedHashSet<String> seenEnvelopeIds = new LinkedHashSet<String>();
+    /**
+     * Envelope and room-line ids this phone has already handled, oldest first, each with the exact
+     * bytes accepted under it: a digest of the whole signed wire form, or empty when this phone
+     * cannot say which bytes earned the id.
+     *
+     * <p>An id alone is not enough to answer for. The id is chosen by the sender, so the same sender
+     * can sign a second, different envelope under an id this phone has already recorded. Without the
+     * binding, a repeat would earn a receipt for words this phone never opened; with it, only the
+     * envelope that was actually accepted can be confirmed twice, and anything else fails closed.
+     */
+    private final LinkedHashMap<String, String> seenEnvelopes = new LinkedHashMap<String, String>();
     /** Receipts this node has to repeat, keyed by wire id, with the first time each was owed. */
     private final LinkedHashMap<String, PendingAck> acknowledgements =
             new LinkedHashMap<String, PendingAck>();
@@ -511,7 +523,7 @@ public final class LocalStore {
         if (blockedIds.contains(author)) {
             return Received.blocked(author);
         }
-        if (seenEnvelopeIds.contains(id)) {
+        if (seenEnvelopes.containsKey(id)) {
             return Received.duplicate(author);
         }
         PeerProfile profile = profiles.get(author);
@@ -712,7 +724,7 @@ public final class LocalStore {
         Envelope envelope = CryptoBox.seal(plaintext, profile.publicKey(),
                 profile.kemPublicKey(), vault, nowMillis);
         String id = envelope.messageIdHex();
-        if (seenEnvelopeIds.contains(id)) {
+        if (seenEnvelopes.containsKey(id)) {
             return null;
         }
         if (!enqueue(envelope, nowMillis)) {
@@ -734,7 +746,7 @@ public final class LocalStore {
         Envelope envelope = CryptoBox.sealDirect(text.trim(), profile.publicKey(),
                 profile.kemPublicKey(), vault, nowMillis);
         String id = envelope.messageIdHex();
-        if (seenEnvelopeIds.contains(id)) {
+        if (seenEnvelopes.containsKey(id)) {
             throw new IllegalStateException("Message identifier collision");
         }
         if (!enqueue(envelope, nowMillis)) {
@@ -774,7 +786,7 @@ public final class LocalStore {
         Envelope envelope = CryptoBox.seal(body, profile.publicKey(), profile.kemPublicKey(),
                 vault, nowMillis);
         String id = envelope.messageIdHex();
-        if (seenEnvelopeIds.contains(id) || !enqueue(envelope, nowMillis)) {
+        if (seenEnvelopes.containsKey(id) || !enqueue(envelope, nowMillis)) {
             throw new IllegalStateException("This private message could not be queued");
         }
         markSeen(id);
@@ -793,7 +805,7 @@ public final class LocalStore {
             if (message.inRoom() && roomId.equals(message.roomId())
                     && MessageRecord.DIRECTION_OUT.equals(message.direction())
                     && MessageRecord.STATE_QUEUED.equals(message.state())) {
-                changed = envelopes.remove(message.id()) != null || changed;
+                changed = discardQueued(message.id()) || changed;
             }
         }
         if (changed) {
@@ -917,8 +929,16 @@ public final class LocalStore {
             // answer a blocked phone gets, and it is indistinguishable from a phone out of range.
             return Received.blocked(envelope.senderIdHex());
         }
-        if (seenEnvelopeIds.contains(id)) {
-            if (envelope.recipientIdHex().equals(vault.identityHash())) {
+        if (seenEnvelopes.containsKey(id)) {
+            // An id is chosen by the sender, so an id already on record proves only that this phone
+            // saw *that* id once. A receipt can only answer for the exact bytes that were accepted
+            // here: re-signing the same id over different ciphertext would otherwise turn a repeat
+            // into a voucher for words this phone never opened. An id recorded without a binding,
+            // as older builds wrote them, cannot be tied to anything and therefore earns nothing.
+            String bound = seenEnvelopes.get(id);
+            boolean sameEnvelope = bound != null && !bound.isEmpty()
+                    && bound.equals(fingerprintOf(envelope));
+            if (sameEnvelope && envelope.recipientIdHex().equals(vault.identityHash())) {
                 MessageRecord previousMessage = messageById(id);
                 if (previousMessage != null && previousMessage.incoming() && previousMessage.inRoom()) {
                     RoomRecord currentRoom = rooms.get(previousMessage.roomId());
@@ -929,13 +949,10 @@ public final class LocalStore {
                         requirePrivateMembership(currentRoom, envelope.senderIdHex());
                     }
                 }
-                // The sender is still offering an envelope this phone already has, which means the
-                // receipt it owes has not arrived yet: a receipt is worth repeating for as long as
-                // the message is worth repeating, and a lost one therefore heals itself.
-                PendingAck owed = acknowledgements.get(id);
-                acknowledgements.put(id, owed == null
-                        ? new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis)
-                        : new PendingAck(owed.frame, nowMillis));
+                // The sender is still offering the envelope this phone already accepted, which means
+                // the receipt it owes has not arrived yet: a receipt is worth repeating for as long
+                // as the message is worth repeating, and a lost one therefore heals itself.
+                rememberAck(id, nowMillis);
                 capAcknowledgements();
             }
             return Received.duplicate(envelope.senderIdHex());
@@ -950,7 +967,7 @@ public final class LocalStore {
             boolean carried = enqueue(envelope,
                     FloodPolicy.nextTtl(Math.min(ttlRemaining, FloodPolicy.MAX_HOPS)), nowMillis);
             if (carried) {
-                markSeen(id);
+                markSeen(envelope);
                 save();
             }
             return Received.relayed(envelope.senderIdHex(), carried);
@@ -965,22 +982,25 @@ public final class LocalStore {
             }
             requirePrivateMembership(rooms.get(privateMessage.roomId()), opened.senderId());
         }
-        // Only a fully authenticated, structurally valid payload earns replay suppression and a
-        // receipt. An invalid private payload must not be acknowledged or poison its message id.
-        markSeen(id);
-        acknowledgements.put(id, new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis));
+        if (RoomFrame.looksLikeRoomFrame(opened.text())) {
+            RoomFrame frame = RoomFrame.decode(opened.text());
+            // A control frame is only a claim about rooms, and only the controller knows whether the
+            // claim applies to this phone. Nothing here suppresses the id or owes a receipt yet: a
+            // frame the controller refuses must not leave a valid receipt behind, and must not
+            // poison an id that a later, acceptable frame could legitimately use.
+            noteSenderPresent(envelope, opened, nowMillis);
+            pruneProfiles();
+            save();
+            return Received.frame(opened.senderId(), frame);
+        }
+        // Only a fully authenticated, structurally valid payload that this phone itself accepts earns
+        // replay suppression and a receipt. An invalid private payload must not be acknowledged or
+        // poison its message id, and neither must a control frame the controller has not judged yet.
+        markSeen(envelope);
+        rememberAck(id, nowMillis);
         capAcknowledgements();
         // The sender was here in the cryptographic sense whether or not what it said is a message.
-        PeerProfile previous = profiles.get(opened.senderId());
-        Set<String> observed = previous == null
-                ? Collections.<String>emptySet() : previous.interests();
-        // An opened envelope proves the sender is here, but it says nothing about a name. Rebuilding
-        // the record from the seven-argument constructor would blank the name this phone already
-        // checked, so an existing record is only marked as seen.
-        profiles.put(opened.senderId(), previous != null && previous.hasPublicKey()
-                ? previous.withSeen(nowMillis, previous.distanceBucket(), true)
-                : new PeerProfile(opened.senderId(), envelope.senderPublicKey(), observed, nowMillis,
-                        nowMillis, previous == null ? 2 : previous.distanceBucket(), true));
+        noteSenderPresent(envelope, opened, nowMillis);
         if (privateMessage != null) {
             MessageRecord stored = new MessageRecord(id, opened.senderId(),
                     MessageRecord.DIRECTION_IN, privateMessage.text(), opened.createdAtMillis(),
@@ -1006,12 +1026,6 @@ public final class LocalStore {
             pruneProfiles();
             save();
             return Received.profile(opened.senderId(), opened.text());
-        }
-        if (RoomFrame.looksLikeRoomFrame(opened.text())) {
-            RoomFrame frame = RoomFrame.decode(opened.text());
-            pruneProfiles();
-            save();
-            return Received.frame(opened.senderId(), frame);
         }
         MessageRecord stored = new MessageRecord(id, opened.senderId(),
                 MessageRecord.DIRECTION_IN, opened.text(), opened.createdAtMillis(),
@@ -1067,7 +1081,7 @@ public final class LocalStore {
         }
         if (!expired.isEmpty()) {
             for (String id : expired) {
-                envelopes.remove(id);
+                discardQueued(id);
             }
             save();
         }
@@ -1224,6 +1238,7 @@ public final class LocalStore {
             Map.Entry<String, String> oldest = entries.next();
             bytes -= encodedBytes(oldest.getValue());
             entries.remove();
+            markUnconfirmed(oldest.getKey());
             changed = true;
         }
         return changed;
@@ -1233,12 +1248,118 @@ public final class LocalStore {
         return value.getBytes(StandardCharsets.UTF_8).length;
     }
 
-    private void markSeen(String id) {
-        seenEnvelopeIds.add(id);
-        while (seenEnvelopeIds.size() > MAX_SEEN) {
-            String oldest = seenEnvelopeIds.iterator().next();
-            seenEnvelopeIds.remove(oldest);
+    /**
+     * Notes that this phone has stopped offering one outgoing message.
+     *
+     * <p>{@code QUEUED} is a promise that a wire copy still exists to offer. When the copy is
+     * purged, expired, evicted or pruned, that promise is false, and a transcript that keeps making
+     * it leaves somebody waiting for something that will never be sent. The message becomes
+     * {@link MessageRecord#STATE_UNCONFIRMED}: this phone stopped offering it, and no receipt ever
+     * arrived. Incoming lines and system markers never carried a copy of their own, and a record a
+     * receipt already confirmed is evidence, so none of those are ever relabelled here.
+     */
+    private void markUnconfirmed(String id) {
+        for (int i = 0; i < messages.size(); i++) {
+            MessageRecord message = messages.get(i);
+            if (id.equals(message.id()) && !message.incoming() && !message.system()
+                    && MessageRecord.STATE_QUEUED.equals(message.state())) {
+                messages.set(i, message.withState(MessageRecord.STATE_UNCONFIRMED));
+            }
         }
+    }
+
+    /** Removes one queued copy, and stops its record claiming the copy is still there. */
+    private boolean discardQueued(String id) {
+        if (envelopes.remove(id) == null) {
+            return false;
+        }
+        markUnconfirmed(id);
+        return true;
+    }
+
+    /**
+     * Records an id as handled, with no binding to any particular bytes.
+     *
+     * <p>Used for this phone's own outgoing lines and for signed room broadcasts, where replay is
+     * judged by the line's own signature. An entry without a binding can suppress a repeat, but it
+     * can never be used to vouch for a message, which is the safe direction to be wrong in.
+     */
+    private void markSeen(String id) {
+        remember(id, "");
+    }
+
+    /** Records an accepted envelope together with the exact bytes accepted under its id. */
+    private void markSeen(Envelope envelope) {
+        remember(envelope.messageIdHex(), fingerprintOf(envelope));
+    }
+
+    private void remember(String id, String fingerprint) {
+        seenEnvelopes.put(id, fingerprint);
+        while (seenEnvelopes.size() > MAX_SEEN) {
+            String oldest = seenEnvelopes.keySet().iterator().next();
+            seenEnvelopes.remove(oldest);
+        }
+    }
+
+    /**
+     * The exact bytes this phone accepted, digested.
+     *
+     * <p>The whole signed wire form is hashed, signature included: nothing about it is normalized,
+     * so any change at all — a different ciphertext, iv, header or signature — is a different
+     * envelope even when it claims the same id.
+     */
+    private static String fingerprintOf(Envelope envelope) {
+        return IdentityVault.sha256Hex(envelope.toWire().getBytes(StandardCharsets.US_ASCII));
+    }
+
+    /**
+     * Notes that a receipt for this envelope is owed, keeping the frame this phone already signed.
+     *
+     * <p>The clock is reset on every repeat, so a receipt keeps being offered as long as the sender
+     * keeps asking; this is what lets a lost receipt heal itself without a retry protocol.
+     */
+    private void rememberAck(String id, long nowMillis) {
+        PendingAck owed = acknowledgements.get(id);
+        acknowledgements.put(id, owed == null
+                ? new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis)
+                : new PendingAck(owed.frame, nowMillis));
+    }
+
+    /**
+     * Commits a control frame the controller has accepted: the id becomes a replay, and the sender
+     * is owed a receipt.
+     *
+     * <p>This is deliberately separate from {@link #receiveEnvelope}. A frame that this phone's
+     * controller refuses — an invitation to somebody else's chat, a join by a stranger, a rename
+     * from a phone with no standing — must not produce a receipt, because a receipt is a signed
+     * claim that the frame was received and the frame was in fact thrown away.
+     */
+    public synchronized void acceptControl(Envelope envelope, long nowMillis) {
+        if (envelope == null || !envelope.recipientIdHex().equals(vault.identityHash())) {
+            return;
+        }
+        String id = envelope.messageIdHex();
+        markSeen(envelope);
+        rememberAck(id, nowMillis);
+        capAcknowledgements();
+        save();
+    }
+
+    /**
+     * Notes that the sender of an opened envelope is here, without touching what is known about it.
+     *
+     * <p>An opened envelope proves the sender is present, but it says nothing about a name.
+     * Rebuilding the record from the seven-argument constructor would blank the name this phone has
+     * already checked, so an existing record is only marked as seen.
+     */
+    private void noteSenderPresent(Envelope envelope, CryptoBox.Opened opened, long nowMillis) {
+        PeerProfile previous = profiles.get(opened.senderId());
+        Set<String> observed = previous == null
+                ? Collections.<String>emptySet() : previous.interests();
+        profiles.put(opened.senderId(), previous != null && previous.hasPublicKey()
+                ? previous.withSeen(nowMillis, previous.distanceBucket(), true)
+                : new PeerProfile(opened.senderId(), envelope.senderPublicKey(), observed, nowMillis,
+                        nowMillis, previous == null ? 2 : previous.distanceBucket(), true));
     }
 
     private void trimMessages() {
@@ -1317,8 +1438,38 @@ public final class LocalStore {
             JSONArray seenArray = root.optJSONArray("seen");
             if (seenArray != null) {
                 for (int i = 0; i < seenArray.length(); i++) {
-                    seenEnvelopeIds.add(seenArray.getString(i));
+                    seenEnvelopes.put(seenArray.getString(i), "");
                 }
+            }
+            JSONObject seenBindings = root.optJSONObject("seenfp");
+            if (seenBindings != null) {
+                Iterator<String> keys = seenBindings.keys();
+                while (keys.hasNext()) {
+                    String id = keys.next();
+                    String fingerprint = seenBindings.optString(id, "");
+                    if (seenEnvelopes.containsKey(id) && !fingerprint.isEmpty()) {
+                        seenEnvelopes.put(id, fingerprint);
+                    }
+                }
+            }
+            while (seenEnvelopes.size() > MAX_SEEN) {
+                seenEnvelopes.remove(seenEnvelopes.keySet().iterator().next());
+            }
+            JSONArray ackArray = root.optJSONArray("acks");
+            if (ackArray != null) {
+                for (int i = 0; i < ackArray.length(); i++) {
+                    JSONObject item = ackArray.getJSONObject(i);
+                    String id = item.optString("id", "");
+                    String frame = item.optString("frame", "");
+                    if (id.isEmpty() || frame.isEmpty() || frame.length() > MAX_ACK_BYTES) {
+                        continue;
+                    }
+                    // Restored as already owed, never as freshly owed: expiry is judged against the
+                    // clock the caller passes in, so a receipt that has run out of life is dropped
+                    // by the next takeAcknowledgements instead of being resurrected by a restart.
+                    acknowledgements.put(id, new PendingAck(frame, item.optLong("at", 0L)));
+                }
+                capAcknowledgements();
             }
             JSONArray broadcastArray = root.optJSONArray("broadcasts");
             if (broadcastArray != null) {
@@ -1461,6 +1612,7 @@ public final class LocalStore {
                 Envelope envelope = Envelope.fromWire(wireOf(entry.getValue()));
                 if (!envelope.isHybrid() && envelope.senderIdHex().equals(vault.identityHash())) {
                     queued.remove();
+                    markUnconfirmed(entry.getKey());
                     changed = true;
                 }
             } catch (RuntimeException unreadable) {
@@ -1551,10 +1703,29 @@ public final class LocalStore {
         }
 
         JSONArray seenArray = new JSONArray();
-        for (String id : seenEnvelopeIds) {
-            seenArray.put(id);
+        JSONObject seenBindings = new JSONObject();
+        for (Map.Entry<String, String> entry : seenEnvelopes.entrySet()) {
+            seenArray.put(entry.getKey());
+            if (!entry.getValue().isEmpty()) {
+                seenBindings.put(entry.getKey(), entry.getValue());
+            }
         }
         root.put("seen", seenArray);
+        // The binding is a separate map so an older build, which only reads the id list, still loads
+        // this state: it will suppress repeats and decline to vouch for any of them.
+        root.put("seenfp", seenBindings);
+
+        JSONArray ackArray = new JSONArray();
+        for (Map.Entry<String, PendingAck> entry : acknowledgements.entrySet()) {
+            JSONObject item = new JSONObject();
+            item.put("id", entry.getKey());
+            item.put("frame", entry.getValue().frame);
+            item.put("at", entry.getValue().firstSeenMillis);
+            ackArray.put(item);
+        }
+        // A receipt owed when the app was closed is still owed when it reopens; otherwise the
+        // sender keeps offering the message and never learns that it arrived.
+        root.put("acks", ackArray);
 
         JSONArray roomArray = new JSONArray();
         for (RoomRecord record : rooms.values()) {
@@ -1663,6 +1834,10 @@ public final class LocalStore {
             root.put("exportedAt", nowMillis);
             root.put("identity", vault.identityHash());
             root.put("envelopes", new JSONArray());
+            // Receipts and the bindings behind them are transient traffic, not history: a different
+            // phone restoring this file would be signing answers to questions it never asked.
+            root.put("acks", new JSONArray());
+            root.put("seenfp", new JSONObject());
             return root.toString(2);
         } catch (JSONException failure) {
             throw new IllegalStateException("Sidle could not build the backup", failure);

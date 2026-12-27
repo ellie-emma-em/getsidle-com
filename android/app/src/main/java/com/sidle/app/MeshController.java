@@ -1091,10 +1091,14 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         }
         long now = now();
         GroupChat joined = record.chat().withJoin(vault.identity());
-        store.putRoom(record.withChat(joined, record.namedAtMillis()));
-        if (!record.invitedBy().isEmpty()) {
-            sendFrameTo(record.invitedBy(), RoomFrame.accept(joined.id(), now), now);
+        if (!record.invitedBy().isEmpty()
+                && !sendFrameTo(record.invitedBy(), RoomFrame.accept(joined.id(), now), now)) {
+            throw new IllegalStateException("The acceptance could not be queued. Meet the inviter "
+                    + "again or make queue space, then retry the invitation.");
         }
+        // Join only after ACCEPT has a durable retry copy. Otherwise this phone could send private
+        // bodies that the founder still has no accepted membership to admit.
+        store.putRoom(record.withChat(joined, record.namedAtMillis()));
         addEvent("Joined " + joined.name());
         notifyState();
     }
@@ -1152,11 +1156,17 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             throw new IllegalStateException("Use Leave to leave a room");
         }
         long now = now();
-        GroupChat next = record.chat().withLeave(Identity.fromIdentityHash(peerId));
+        GroupChat previous = record.chat();
+        GroupChat next = previous.withLeave(Identity.fromIdentityHash(peerId));
         store.putRoom(record.withChat(next, record.namedAtMillis()));
-        store.purgePrivateQueue(roomId);
+        if (previous.kind() == GroupChat.Kind.PRIVATE) {
+            store.purgePrivateQueue(roomId);
+        }
         RoomFrame frame = RoomFrame.revoke(record.groupId(), Identity.fromIdentityHash(peerId),
                 now);
+        // The removed person needs the terminal notice most of all. In a two-person private chat
+        // they are the only other member, so excluding them here would leave their ledger joined.
+        sendFrameTo(peerId, frame, now);
         for (String member : record.joinedIds()) {
             if (!member.equals(vault.identityHash()) && !member.equals(peerId)) {
                 sendFrameTo(member, frame, now);
@@ -1865,7 +1875,12 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             publishProfileTo(sender, now);
         }
         if (received.frame != null) {
-            handleRoomFrame(received.frame, sender, now);
+            // Storage deliberately committed nothing for this frame: whether it applies here is this
+            // controller's question. Only an accepted frame becomes a repeat and earns a receipt, so a
+            // frame this phone refuses cannot be acknowledged as though it had been acted on.
+            if (handleRoomFrame(received.frame, sender, now)) {
+                store.acceptControl(envelope, now);
+            }
             return;
         }
         if (received.message != null) {
@@ -1984,14 +1999,22 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     }
 
     /**
-     * Acts on one membership frame.
+     * Acts on one membership frame, and says whether this phone accepted it.
      *
      * <p>Every branch begins by asking whether the sender is entitled to say this, because a frame
      * arrives sealed but not necessarily from a member: anybody who once met this phone can address
      * it. An invitation is the one frame that can create a room here, and even then the room is only
      * a pending question until somebody accepts it.
+     *
+     * <p>The answer is the same question a receipt asks. {@code true} means the frame is now part of
+     * this phone's state, or was already true here, and the sender can be told it arrived.
+     * {@code false} means the frame could not be applied at all: the sender is owed no receipt, and
+     * the envelope is not recorded as seen, so the same frame offered again later is judged again
+     * instead of being dismissed as a repeat. That distinction is what lets a join that overtakes the
+     * invitation it depends on still take effect, and it is why a refused frame must never leave a
+     * receipt behind.
      */
-    private void handleRoomFrame(RoomFrame frame, String senderId, long now) {
+    private boolean handleRoomFrame(RoomFrame frame, String senderId, long now) {
         String self = vault.identityHash();
         RoomRecord record = store.room(frame.room().value());
         Identity sender = Identity.fromIdentityHash(senderId);
@@ -2002,7 +2025,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     // list everybody sees; five members of one room say it five times and the list
                     // still has one line, with the newest name.
                     if (senderId.equals(self) || store.isBlocked(senderId)) {
-                        return;
+                        return false;
                     }
                     boolean fresh = directory.find(frame.room().value(), now) == null;
                     directory = directory.prune(now).with(frame, senderId, now);
@@ -2010,7 +2033,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                         addEvent("Room in range: " + frame.name());
                         notifyState();
                     }
-                    return;
+                    return true;
                 }
                 case WELCOME: {
                     // A personal welcome, with a notification on it. It grants nothing: the room was
@@ -2026,18 +2049,20 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                         store.putRoom(new RoomRecord(chat, now, frame.stampMillis(), senderId));
                         addEvent(shortId(senderId) + " says " + chat.name() + " is open");
                         notifyState();
-                        return;
+                        return true;
                     }
                     if (record.chat().kind() != GroupChat.Kind.ROOM
                             || record.isMember(self) || record.isInvited(self)) {
-                        return;
+                        // Nothing to add and nothing that could be added later: this phone is already
+                        // in the room, or the room is not one a welcome applies to.
+                        return true;
                     }
                     store.putRoom(record.withChat(record.chat().withInvite(
                             Identity.fromIdentityHash(self)), record.namedAtMillis())
                             .withInviter(senderId));
                     addEvent(shortId(senderId) + " welcomes you to " + record.title());
                     notifyState();
-                    return;
+                    return true;
                 }
                 case INVITE: {
                     if (record == null) {
@@ -2053,18 +2078,23 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                         // A private-chat id never changes incarnation. A genuine re-invitation uses
                         // a fresh random room id, so delayed controls cannot become valid again.
                         addEvent("Ignored a re-invitation to an ended private chat");
-                        return;
+                        return true;
                     } else {
                         addEvent("Ignored a repeat invitation to " + record.title());
-                        return;
+                        return true;
                     }
                     notifyState();
-                    return;
+                    return true;
                 }
                 case ACCEPT: {
+                    if (record != null && record.isMember(senderId)) {
+                        // Already joined here. The acceptance says something this phone already
+                        // knows, so answering it ends a retry loop that has nothing left to change.
+                        return true;
+                    }
                     if (record == null || !record.isMember(self) || !record.isInvited(senderId)) {
                         addEvent("Ignored an acceptance nobody asked for");
-                        return;
+                        return false;
                     }
                     GroupChat joined = record.chat().withJoin(sender);
                     store.clearInvite(record.id(), senderId);
@@ -2077,64 +2107,81 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                         }
                     }
                     notifyState();
-                    return;
+                    return true;
                 }
                 case JOIN: {
                     boolean channel = record != null
                             && record.chat().kind() == GroupChat.Kind.ROOM;
                     if (record == null || (!channel && !record.isMember(senderId))) {
+                        // Not refused for good: the invitation this join depends on may still be in
+                        // the air, and a frame offered again must be judged again.
                         addEvent("Ignored a join from outside the room");
-                        return;
+                        return false;
                     }
                     Identity member = frame.subject();
+                    if (record.isMember(member.identityHash())) {
+                        // Already in this room as far as this phone is concerned.
+                        return true;
+                    }
                     if (member.identityHash().equals(self)
-                            || store.isBlocked(member.identityHash())
-                            || record.isMember(member.identityHash())) {
-                        return;
+                            || store.isBlocked(member.identityHash())) {
+                        return false;
                     }
                     // In a room nobody needs to have been asked, so a join is a fact, not a request.
                     // In a private chat the invitation still has to exist, and it is what is checked.
                     if (!channel && !record.isInvited(member.identityHash())) {
                         addEvent("Ignored a private join without an outstanding invitation");
-                        return;
+                        return false;
                     }
                     GroupChat next = record.chat().withJoin(member);
                     store.putRoom(record.withChat(next, record.namedAtMillis()));
                     addEvent(shortId(member.identityHash()) + " joined "
                             + next.name());
                     notifyState();
-                    return;
+                    return true;
                 }
                 case RENAME: {
                     if (record == null || !record.isMember(senderId)) {
                         addEvent("Ignored a rename from outside the room");
-                        return;
+                        return false;
                     }
                     if (frame.stampMillis() < record.namedAtMillis()) {
-                        return;
+                        // An older name can never win against the one already here: nothing is left
+                        // for a later delivery of this frame to change.
+                        return true;
                     }
                     GroupChat renamed = record.chat().withName(sender, frame.name());
                     store.putRoom(record.withChat(renamed, frame.stampMillis()));
                     addEvent("Room renamed: " + renamed.name());
                     notifyState();
-                    return;
+                    return true;
                 }
                 case DECLINE: {
-                    if (record == null || !record.isInvited(senderId)) {
+                    if (record == null
+                            || (!record.isInvited(senderId) && !record.isDeparted(senderId))) {
                         addEvent("Ignored a refusal nobody asked for");
-                        return;
+                        return false;
+                    }
+                    if (record.isDeparted(senderId)) {
+                        // Already recorded as declined here.
+                        return true;
                     }
                     store.clearInvite(record.id(), senderId);
                     store.putRoom(record.withChat(record.chat().withLeave(sender),
                             record.namedAtMillis()));
                     addEvent(shortId(senderId) + " declined " + record.title());
                     notifyState();
-                    return;
+                    return true;
                 }
                 case LEAVE: {
-                    if (record == null || !record.isMember(senderId)) {
+                    if (record == null || (!record.isMember(senderId)
+                            && !record.isDeparted(senderId))) {
                         addEvent("Ignored a departure from outside the room");
-                        return;
+                        return false;
+                    }
+                    if (record.isDeparted(senderId)) {
+                        // Already recorded as gone here.
+                        return true;
                     }
                     store.clearInvite(record.id(), senderId);
                     store.putRoom(record.withChat(record.chat().withLeave(sender),
@@ -2144,12 +2191,12 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     }
                     addEvent(shortId(senderId) + " left " + record.title());
                     notifyState();
-                    return;
+                    return true;
                 }
                 case REVOKE: {
                     if (record == null || !record.isMember(senderId)) {
                         addEvent("Ignored a removal from outside the room");
-                        return;
+                        return false;
                     }
                     Identity subject = frame.subject();
                     store.putRoom(record.withChat(record.chat().withLeave(subject),
@@ -2164,13 +2211,15 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                                 + record.title());
                     }
                     notifyState();
-                    return;
+                    return true;
                 }
                 default:
                     addEvent("Ignored a frame this build does not know");
+                    return false;
             }
         } catch (IllegalStateException refused) {
             addEvent("Room frame refused: " + refused.getMessage());
+            return false;
         }
     }
 
@@ -2249,6 +2298,11 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
 
     private void addEvent(String line) {
         if (line == null || line.isEmpty()) {
+            return;
+        }
+        // A frame the sender is still offering because it has not been answered is judged again on
+        // every offer, and the same sentence twice in a row tells nobody anything new.
+        if (!events.isEmpty() && events.get(events.size() - 1).equals(line)) {
             return;
         }
         events.add(line);

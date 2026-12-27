@@ -9,8 +9,9 @@ package com.sidle.protocol.core;
  *
  * <p>{@link #STATE_QUEUED} means this phone may still offer the outgoing wire message.
  * {@link #STATE_DELIVERED} means an attributed receipt accepted by the application stopped that
- * retransmission. The application verifies and attributes receipts; this value only preserves the
- * resulting state.
+ * retransmission. {@link #STATE_UNCONFIRMED} means the application stopped offering the message
+ * before any receipt arrived, so delivery is unknown rather than failed. The application verifies
+ * and attributes receipts; this value only preserves the resulting state.
  */
 public final class MessageRecord {
     public static final String DIRECTION_IN = "IN";
@@ -22,6 +23,13 @@ public final class MessageRecord {
     /** The addressed peer confirmed a direct message, or a signed receipt confirmed a room line. */
     public static final String STATE_DELIVERED = "DELIVERED";
     public static final String STATE_RECEIVED = "RECEIVED";
+    /**
+     * This phone stopped offering the wire message before any receipt arrived, so delivery is
+     * simply unknown: the peer may have read it, or may never have heard it. It is a terminal
+     * state, and it never replaces {@link #STATE_DELIVERED}, because a receipt is evidence and a
+     * queue is not.
+     */
+    public static final String STATE_UNCONFIRMED = "UNCONFIRMED";
 
     private final String id;
     private final String peerId;

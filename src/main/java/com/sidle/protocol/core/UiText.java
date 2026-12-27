@@ -140,6 +140,11 @@ public final class UiText {
         if (MessageRecord.STATE_DELIVERED.equals(state)) {
             return "delivered";
         }
+        if (MessageRecord.STATE_UNCONFIRMED.equals(state)) {
+            // This phone stopped offering the message before anybody confirmed it. Saying "sent"
+            // would claim it reached the peer, which is exactly what this phone does not know.
+            return "not confirmed";
+        }
         return "sent";
     }
 

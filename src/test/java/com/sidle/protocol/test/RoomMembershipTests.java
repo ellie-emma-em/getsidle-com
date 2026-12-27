@@ -271,6 +271,50 @@ public final class RoomMembershipTests {
                     }
                 });
 
+        test("a private chat has two seats and a departure ends the whole incarnation",
+                new Harness.CheckedRunnable() {
+                    public void run() {
+                        Identity alice = who("alice");
+                        Identity bob = who("bob");
+                        Identity carol = who("carol");
+                        final GroupChat invited = GroupChat.createPrivate(
+                                room("picnic"), "Picnic", alice).withInvite(bob);
+                        assertThrows(IllegalStateException.class, new Harness.CheckedRunnable() {
+                            public void run() {
+                                invited.withInvite(who("carol"));
+                            }
+                        });
+                        final GroupChat joined = invited.withJoin(bob);
+                        assertThrows(IllegalStateException.class, new Harness.CheckedRunnable() {
+                            public void run() {
+                                joined.withInvite(who("carol"));
+                            }
+                        });
+                        final GroupChat ended = joined.withLeave(bob);
+                        assertThrows(IllegalStateException.class, new Harness.CheckedRunnable() {
+                                    public void run() {
+                                        ended.withInvite(carol);
+                                    }
+                                });
+                    }
+                });
+
+        test("a delayed acceptance cannot reopen a private chat after its founder left",
+                new Harness.CheckedRunnable() {
+                    public void run() {
+                        Identity alice = who("alice");
+                        Identity bob = who("bob");
+                        GroupChat offered = GroupChat.createPrivate(room("picnic"), "Picnic", alice)
+                                .withInvite(bob);
+                        final GroupChat ended = offered.withLeave(alice);
+                        assertThrows(IllegalStateException.class, new Harness.CheckedRunnable() {
+                            public void run() {
+                                ended.withJoin(who("bob"));
+                            }
+                        });
+                    }
+                });
+
         test("the open room refuses every membership decision a private one allows",
                 new Harness.CheckedRunnable() {
                     public void run() {

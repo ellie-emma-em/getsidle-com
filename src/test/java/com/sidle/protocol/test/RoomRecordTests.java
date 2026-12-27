@@ -61,7 +61,8 @@ public final class RoomRecordTests {
                 Identity guest = TestSupport.id("guest");
                 Identity gone = TestSupport.id("gone");
                 RoomRecord room = room().withChat(
-                        room().chat().withInvite(guest).withInvite(gone).withJoin(gone)
+                        GroupChat.createRoom(room().groupId(), room().title(), host)
+                                .withInvite(guest).withInvite(gone).withJoin(gone)
                                 .withLeave(gone), 200L);
                 assertTrue(room.isMember(host.identityHash()));
                 assertTrue(room.isInvited(guest.identityHash()));
@@ -79,7 +80,8 @@ public final class RoomRecordTests {
                 Identity guest = TestSupport.id("guest");
                 Identity gone = TestSupport.id("gone");
                 RoomRecord room = room().withChat(
-                        room().chat().withInvite(guest).withInvite(gone).withJoin(gone)
+                        GroupChat.createRoom(room().groupId(), room().title(), host)
+                                .withInvite(guest).withInvite(gone).withJoin(gone)
                                 .withLeave(gone), 200L);
                 assertEquals(1, room.joinedIds().size());
                 assertEquals(host.identityHash(), room.joinedIds().get(0));

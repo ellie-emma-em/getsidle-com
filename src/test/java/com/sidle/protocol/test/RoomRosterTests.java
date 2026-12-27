@@ -60,7 +60,7 @@ public final class RoomRosterTests {
         Identity joined = who("joined");
         Identity invited = who("invited");
         Identity gone = who("gone");
-        GroupChat chat = GroupChat.createPrivate(roomId(), "Trail crew", founder)
+        GroupChat chat = GroupChat.createRoom(roomId(), "Trail crew", founder)
                 .withInvite(joined).withJoin(joined)
                 .withInvite(invited)
                 .withInvite(gone).withJoin(gone).withLeave(gone);
@@ -214,9 +214,9 @@ public final class RoomRosterTests {
         assertEquals(namedFar.identityHash(), roster.entries().get(3).identityHash());
     }
 
-    /** A private room founded by {@code founder} with {@code others} joined. */
+    /** A named room founded by {@code founder} with {@code others} joined. */
     private static RoomRecord room(Identity founder, Identity... others) {
-        GroupChat chat = GroupChat.createPrivate(roomId(), "Trail crew", founder);
+        GroupChat chat = GroupChat.createRoom(roomId(), "Trail crew", founder);
         for (Identity other : others) {
             if (other.identityHash().equals(founder.identityHash())) {
                 continue;

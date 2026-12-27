@@ -214,9 +214,13 @@ public final class GroupChat {
         if (previous == Membership.INVITED || previous == Membership.JOINED) {
             return this;
         }
-        if (kind == Kind.PRIVATE && previous == Membership.LEFT) {
+        if (kind == Kind.PRIVATE && !departed().isEmpty()) {
             throw new IllegalStateException(
                     "A private-chat id is one membership incarnation; start a new chat to re-invite");
+        }
+        if (kind == Kind.PRIVATE
+                && joined().size() + invited().size() >= PRIVATE_CHAT_SIZE) {
+            throw new IllegalStateException("A private chat has only two seats");
         }
         Map<Identity, Membership> updated = new LinkedHashMap<Identity, Membership>(members);
         updated.put(invitee, Membership.INVITED);
@@ -242,6 +246,12 @@ public final class GroupChat {
         }
         if (kind == Kind.PRIVATE && current != Membership.INVITED) {
             throw new IllegalStateException("Joining a private room requires an outstanding invite");
+        }
+        if (kind == Kind.PRIVATE && !departed().isEmpty()) {
+            throw new IllegalStateException("A departed private chat cannot accept a delayed join");
+        }
+        if (kind == Kind.PRIVATE && joinedCount() >= PRIVATE_CHAT_SIZE) {
+            throw new IllegalStateException("A private chat has only two seats");
         }
         Map<Identity, Membership> updated = new LinkedHashMap<Identity, Membership>(members);
         updated.put(member, Membership.JOINED);
