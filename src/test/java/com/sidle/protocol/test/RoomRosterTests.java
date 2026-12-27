@@ -238,7 +238,7 @@ public final class RoomRosterTests {
             boolean verified) {
         PeerProfile profile = new PeerProfile(identity.identityHash(), null,
                 Collections.<String>emptySet(), heardAt, heardAt, BucketedDistance.NEAR.bucketIndex(),
-                true, name, "", verified ? heardAt : 0L, verified);
+                true, verified ? name : "", "", verified ? heardAt : 0L);
         List<PeerProfile> profiles = new ArrayList<PeerProfile>();
         profiles.add(profile);
         return NearbyView.snapshot(profiles, RangeWatch.empty(), Collections.<String>emptySet(), NOW);

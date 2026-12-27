@@ -131,6 +131,43 @@ public final class CryptoBox {
         }
     }
 
+    /**
+     * Signs the bytes of a room line with this phone's identity key.
+     *
+     * <p>A room has no key to share, so the signature is the only thing standing between one
+     * person's words and somebody else's: a relay may drop the line, but it cannot alter a
+     * character of it without the check failing at the far end.
+     */
+    public static String sign(byte[] payload, IdentityVault vault) {
+        try {
+            Signature signer = Signature.getInstance("SHA256withECDSA");
+            signer.initSign(vault.privateKey());
+            signer.update(payload);
+            return Base64.encodeToString(signer.sign(),
+                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+        } catch (Exception failure) {
+            throw new IllegalStateException("Signing failed", failure);
+        }
+    }
+
+    /** True when {@code signature} is the author's, over exactly these bytes. */
+    public static boolean verify(byte[] payload, String signature, byte[] authorPublicKey) {
+        if (payload == null || signature == null || signature.isEmpty()
+                || authorPublicKey == null) {
+            return false;
+        }
+        try {
+            Signature verifier = Signature.getInstance("SHA256withECDSA");
+            verifier.initVerify(KeyFactory.getInstance("EC").generatePublic(
+                    new X509EncodedKeySpec(authorPublicKey)));
+            verifier.update(payload);
+            return verifier.verify(Base64.decode(signature,
+                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING));
+        } catch (Exception rejected) {
+            return false;
+        }
+    }
+
     private static byte[] receiptPayload(String wireIdHex, String ackerIdHex) {
         return ("Sidle receipt v1|" + wireIdHex + "|" + ackerIdHex)
                 .getBytes(StandardCharsets.US_ASCII);

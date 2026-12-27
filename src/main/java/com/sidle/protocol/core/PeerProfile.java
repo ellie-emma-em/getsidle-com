@@ -16,27 +16,26 @@ public final class PeerProfile {
     private final String username;
     private final String photoDigest;
     private final long profileAtMillis;
-    private final boolean profileVerified;
 
     public PeerProfile(String identityHash, byte[] publicKey, Set<String> interests,
                        long observedAtMillis, long lastSeenMillis, int distanceBucket,
                        boolean direct) {
         this(identityHash, publicKey, interests, observedAtMillis, lastSeenMillis, distanceBucket,
-                direct, "", "", 0L, false);
+                direct, "", "", 0L);
     }
 
     /**
      * The same peer, plus whatever it has said about its own name.
      *
-     * <p>{@code profileVerified} is stored because it is a fact worth remembering across a restart: the
-     * signature was checked against this peer's key when the frame arrived. A name that failed the check is
-     * never stored at all, so a stored name with a false flag is a name from an older release, and the
-     * screens treat both the same way — they show the hash instead.
+     * <p>A name reaches this constructor only after its signature was checked against the key this
+     * phone learned from that peer directly, so holding a name here means holding a name that passed.
+     * A name that failed the check is never stored, and there is no half-verified state to carry
+     * across a restart.
      */
     public PeerProfile(String identityHash, byte[] publicKey, Set<String> interests,
                        long observedAtMillis, long lastSeenMillis, int distanceBucket,
                        boolean direct, String username, String photoDigest,
-                       long profileAtMillis, boolean profileVerified) {
+                       long profileAtMillis) {
         this.identityHash = identityHash;
         this.publicKey = publicKey == null ? null : publicKey.clone();
         this.interests = Collections.unmodifiableSet(new LinkedHashSet<String>(interests));
@@ -47,7 +46,6 @@ public final class PeerProfile {
         this.username = username == null ? "" : username;
         this.photoDigest = photoDigest == null ? "" : photoDigest;
         this.profileAtMillis = profileAtMillis;
-        this.profileVerified = profileVerified;
     }
 
     public String identityHash() {
@@ -88,33 +86,31 @@ public final class PeerProfile {
 
     public PeerProfile withSeen(long seenAt, int bucket, boolean isDirect) {
         return new PeerProfile(identityHash, publicKey, interests, observedAtMillis, seenAt,
-                bucket, isDirect, username, photoDigest, profileAtMillis, profileVerified);
+                bucket, isDirect, username, photoDigest, profileAtMillis);
     }
 
     public PeerProfile withInterests(Set<String> newInterests, long seenAt, int bucket) {
         return new PeerProfile(identityHash, publicKey, newInterests, observedAtMillis, seenAt,
-                bucket, direct, username, photoDigest, profileAtMillis, profileVerified);
+                bucket, direct, username, photoDigest, profileAtMillis);
     }
 
     /**
      * The name this peer signed for itself, with the instant it was set.
      *
-     * <p>The caller has already checked the signature; this method only records the result. A name with
-     * {@code verified == false} is kept rather than dropped so that an upgrade from an older release can
-     * fill the flag in once a fresh frame arrives, but no screen shows it.
+     * <p>The caller has already checked the signature; this method only records the result, and there is
+     * no unverified name to record.
      */
-    public PeerProfile withName(String signedName, String portraitDigest, long setAtMillis,
-            boolean verified) {
+    public PeerProfile withName(String signedName, String portraitDigest, long setAtMillis) {
         return new PeerProfile(identityHash, publicKey, interests, observedAtMillis, lastSeenMillis,
-                distanceBucket, direct, signedName, portraitDigest, setAtMillis, verified);
+                distanceBucket, direct, signedName, portraitDigest, setAtMillis);
     }
 
     /** True when a name has been checked and may be shown; the hash is shown otherwise. */
     public boolean hasVerifiedName() {
-        return profileVerified && !username.isEmpty();
+        return !username.isEmpty();
     }
 
-    /** The name this peer claims, whether or not it has been checked. Empty when it claims none. */
+    /** The name this peer signed for itself. Empty when it has said nothing. */
     public String username() {
         return username;
     }
@@ -127,9 +123,5 @@ public final class PeerProfile {
     /** When the name was set, by the peer's own clock; zero when it has never said. */
     public long profileAtMillis() {
         return profileAtMillis;
-    }
-
-    public boolean profileVerified() {
-        return profileVerified;
     }
 }

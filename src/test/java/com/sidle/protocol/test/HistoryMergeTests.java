@@ -10,8 +10,6 @@ import static com.sidle.protocol.test.Harness.test;
 import com.sidle.protocol.core.HistoryMerge;
 import com.sidle.protocol.core.MessageRecord;
 import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.RoomKey;
-import com.sidle.protocol.core.RoomKeyRing;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,9 +43,6 @@ public final class HistoryMergeTests {
         theTranscriptIsOrderedByInstantAndThenById();
         theCapDropsTheOldestLines();
         mergingTheSameFileTwiceChangesNothing();
-        aGenerationIsOnlyEverAddedToTheRing();
-        anExistingGenerationIsNeverReplacedByAFile();
-        addedKeysCountsOnlyWhatWasActuallyAdded();
         forgettingProfilesStartsWithThoseWithoutAConversation();
         whenThatIsNotEnoughTheConversationsLoseTheirKeysToo();
         aNegativeCapIsRefused();
@@ -140,45 +135,6 @@ public final class HistoryMergeTests {
         });
     }
 
-    private static void aGenerationIsOnlyEverAddedToTheRing() {
-        test("a generation held by the file is added to the ring", new Harness.CheckedRunnable() {
-            public void run() {
-                RoomKeyRing mine = RoomKeyRing.founding(material("k0"));
-                RoomKeyRing merged = HistoryMerge.mergeKeys(mine,
-                        Collections.singletonList(RoomKey.fromMaterial(material("k1"), 1)));
-                assertEquals(Integer.valueOf(2), Integer.valueOf(merged.size()));
-                assertTrue(merged.canOpen(0) && merged.canOpen(1), "both generations are readable");
-                assertEquals(Integer.valueOf(1), Integer.valueOf(merged.currentEpoch()));
-            }
-        });
-    }
-
-    private static void anExistingGenerationIsNeverReplacedByAFile() {
-        test("a generation this phone already holds is never replaced by a file", new Harness.CheckedRunnable() {
-            public void run() {
-                RoomKey mine = foundingKey(material("k0"));
-                RoomKeyRing ring = HistoryMerge.mergeKeys(RoomKeyRing.founding(material("k0")),
-                        Collections.singletonList(RoomKey.fromMaterial(material("different"), 0)));
-                assertEquals(mine.keyId(), ring.keyFor(0).keyId(),
-                        "yesterday's messages still open with the key that opened them");
-            }
-        });
-    }
-
-    private static void addedKeysCountsOnlyWhatWasActuallyAdded() {
-        test("addedKeys counts the generations that were new, not the ones offered", new Harness.CheckedRunnable() {
-            public void run() {
-                RoomKeyRing before = RoomKeyRing.founding(material("k0"));
-                RoomKeyRing after = HistoryMerge.mergeKeys(before, Arrays.asList(
-                        RoomKey.fromMaterial(material("k0-again"), 0),
-                        RoomKey.fromMaterial(material("k1"), 1),
-                        RoomKey.fromMaterial(material("k2"), 2)));
-                assertEquals(Integer.valueOf(2), Integer.valueOf(HistoryMerge.addedKeys(before, after)));
-                assertEquals(Integer.valueOf(0), Integer.valueOf(HistoryMerge.addedKeys(before, before)));
-            }
-        });
-    }
-
     private static void forgettingProfilesStartsWithThoseWithoutAConversation() {
         test("forgetting profiles starts with those whose conversation is gone", new Harness.CheckedRunnable() {
             public void run() {
@@ -236,11 +192,6 @@ public final class HistoryMergeTests {
             ids.add(line.id());
         }
         return ids;
-    }
-
-    /** The first generation, made the way the app makes it. */
-    private static RoomKey foundingKey(byte[] material) {
-        return RoomKeyRing.founding(material).current();
     }
 
     private static byte[] material(String label) {

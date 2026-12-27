@@ -119,29 +119,6 @@ public final class HistoryMerge {
     }
 
     /**
-     * The union of two sets of room-key generations. A generation this phone already holds is kept as it
-     * is: the key that opened yesterday's messages is the right one, and a copy arriving from a file is not
-     * evidence strong enough to replace it.
-     */
-    public static RoomKeyRing mergeKeys(RoomKeyRing existing, List<RoomKey> incoming) {
-        if (existing == null || incoming == null) {
-            throw new NullPointerException("Both key sets are required");
-        }
-        RoomKeyRing ring = existing;
-        for (RoomKey key : incoming) {
-            if (ring.keyFor(key.epoch()) == null) {
-                ring = ring.accept(key);
-            }
-        }
-        return ring;
-    }
-
-    /** How many generations {@link #mergeKeys} actually added, for the sentence the UI shows. */
-    public static int addedKeys(RoomKeyRing before, RoomKeyRing after) {
-        return after.size() - before.size();
-    }
-
-    /**
      * Which profiles to forget when there are more than {@code maximum}.
      *
      * <p>Oldest sighting first, and a profile whose conversation is still on the phone is skipped in the

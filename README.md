@@ -23,14 +23,14 @@ suite, and creates `build/sidle-core.jar`. The test report is saved to `build/te
 
 ## What is in the tree today
 
-The Android app in `android/` is Sidle 1.12.0. The app was called FaceNook until 1.11.0; the
+The Android app in `android/` is Sidle 1.13.0. The app was called FaceNook until 1.11.0; the
 name, the package (`com.sidle.app`) and every identifier the app writes or puts on the air were changed
 together, so 1.11.0 is a fresh install rather than an update of a 1.10.0 phone, and a Sidle phone does
 not interoperate with a FaceNook one. The protocol below is the same protocol; only the names in it
 changed. 1.10.0 separates the two kinds of conversation by what
 they are rather than by how many people are in them: a **room** is a channel any number of people may join
 and leave without an invitation, and a **private chat** is two people who invited and answered each other
-and hold a key between them. Rooms announce themselves, so everyone in range sees one deduplicated list of
+and nobody else. Rooms announce themselves, so everyone in range sees one deduplicated list of
 rooms to walk into; 1.9.6 made a room of three or more a channel with no shared key at all; 1.9.5 keeps
 the message box above the keyboard, shows a peer's interests on their profile, draws every portrait at
 64 dp, and stops calling a room encrypted; 1.9.4 counted other phones in the nearby total and moved the
@@ -49,17 +49,22 @@ you already hold, and they answer yes or no. The room id never changes when the 
 members who are still in it can rename it; a removal is a leave performed by somebody else, and a
 fresh invitation is the only way back in.
 
-A private room also has a key of its own: every message body in it is sealed with the room's current
-key (AES-GCM, with the room and generation authenticated as associated data), the key is handed to a
-newcomer at the generation they arrive in and never the ones before, and it is replaced whenever
-somebody leaves — so a phone that was removed can read what it already had and nothing after. The
-envelope still travels once per member, and the counter on each line says how many copies left.
+A room of any size is one signed line: the author signs the room, the message id, the time and the
+body, and the line goes on the air once. Nobody has a key to it, because a line every member is meant
+to read costs one line, and sealing it per member would buy no secrecy for one copy per member. What
+the signature buys is the half that matters: a carrier may drop a line or carry it on, but it cannot
+change a word of it, and it cannot put words in somebody else's mouth. A line whose signature does not
+fit the author's key is refused rather than shown.
+
+Forwarding is managed flooding with duplicate suppression. A line carries a count of the forwards it
+has left, three to begin with; a phone that passes it on lowers the count by one, passes it on once
+whether or not the author is in the room, and stops offering it at zero. Receipts are signed the same
+way, so an acknowledgement cannot be forged either.
 
 Every phone keeps a hash as its identity and may add a name of its own choosing, up to 32 characters,
 signed with the key it already has. A name is shown only on the phone that received the signature and
 checked it against the key it learned from that phone directly; the hash stays the thing every rule
-uses. A room body that arrives before its key is held for up to seven days and read the moment the key
-arrives, rather than dropped, and a room line that arrives unsealed is refused instead of read.
+uses.
 
 A phone may also publish a portrait. It is cut down to 1280 px and 220 KB on this phone, hashed, and
 the digest is signed into the same name frame that already carried it as a promise. Nobody receives
@@ -79,7 +84,7 @@ identity key never included, and restoring merges by id instead of replacing wha
 
 `DELIVERY.md` describes the build; `ROADMAP.md` lists the phases still to come, and the portable
 rules they will render are already implemented and tested in `core/` (room identity, membership,
-invites, frames, delivery ledger, visibility, room keys, export).
+invites, frames, delivery ledger, visibility, export).
 
 ## Layout
 
@@ -182,13 +187,13 @@ decoder, and it earns its place: on its first runs it found three defects in the
 the suite below could not see (a verified name erased a frame after it arrived, receipts for control
 frames dropped as malformed, and those envelopes never retired). See `DELIVERY.md` §52.
 
-The suite has **377 tests**, covering contract signatures, value semantics, privacy, all bucket
+The suite has **344 tests**, covering contract signatures, value semantics, privacy, all bucket
 edges, the inclusive freshness boundary, deterministic matching, motion gating, discovery/relay,
 loop prevention, immutable state transitions, map/string codec round-trips, multi-hop integration,
-FIFO encryption round-trips, battery telemetry, the room-message and room-frame codecs, room-key
-generations and rotation, and room sealing (a leaver cannot open what the room says after the key
-moves; an edited header does not authenticate), signed names, held bodies, the backup merge rules
-(messages by id, delivery state never downgraded, room-key generations never rolled back), the move of
+FIFO encryption round-trips, battery telemetry, the room-line and room-frame codecs, a signature that covers the
+author, the room, the id, the time and the body, a body edited on the wire, a line attributed to the
+wrong key, and a hop count a carrier may lower and change nothing else, signed names, the backup merge
+rules (messages by id, delivery state never downgraded), the move of
 five value types into the core, and — since 1.6.0 — the **mesh itself**: fifteen deterministic
 simulation tests run the real engine and the real transport over a simulated radio in virtual time,
 so relaying, partitions, link delay, lost fragments and the three-minute range timeout are checked by
