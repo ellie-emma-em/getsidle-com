@@ -98,8 +98,8 @@ sequenceDiagram
     B->>A: Direct exchange: public identity key and signed receiving-key announcements
     Note over A: Verify Bob's key material and select a usable receiving key
     A->>B: Private message sealed to Bob and signed by Alice, including Alice's key material
-    Note over B: Verify the author, signature, freshness and identifier; apply local policy and decrypt
-    Note over B: Store and display the accepted message; record first contact locally
+    Note over B: Verify the author, signature, freshness and identifier, then apply local policy and decrypt
+    Note over B: Store and display the accepted message and record first contact locally
     B->>A: Reply sealed to Alice and signed by Bob
     Note over A: The reply is the only acknowledgement
 ```
@@ -116,7 +116,7 @@ sequenceDiagram
     Note over A,B: Verify, decrypt and store each accepted message independently
     A->>B: Reply sealed to Bob's latest usable receiving key held by Alice
     B->>A: Reply sealed to Alice's latest usable receiving key held by Bob
-    Note over A,B: Replies may cross; no receipt, global ordering or reconciliation is introduced
+    Note over A,B: Replies may cross without receipts, global ordering or reconciliation
 ```
 
 | Situation | Behavior |
