@@ -7,10 +7,10 @@ import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
 
-import com.sidle.protocol.core.AffinityGroup;
+
 import com.sidle.protocol.core.BucketedDistance;
 import com.sidle.protocol.core.BucketedRssi;
-import com.sidle.protocol.core.BulkInvite;
+
 import com.sidle.protocol.core.Cell;
 import com.sidle.protocol.core.Envelope;
 import com.sidle.protocol.core.GroupChat;
@@ -18,7 +18,7 @@ import com.sidle.protocol.core.GroupId;
 import com.sidle.protocol.core.Identity;
 import com.sidle.protocol.core.InterestMatcher;
 import com.sidle.protocol.core.InterestSet;
-import com.sidle.protocol.core.InviteLedger;
+
 import com.sidle.protocol.core.MeshGossipProtocol;
 import com.sidle.protocol.core.MessageRecord;
 import com.sidle.protocol.core.NearbyView;
@@ -32,11 +32,11 @@ import com.sidle.protocol.core.PhotoRequest;
 import com.sidle.protocol.core.Profile;
 import com.sidle.protocol.core.RadioTransport;
 import com.sidle.protocol.core.RangeWatch;
-import com.sidle.protocol.core.RoomDirectory;
-import com.sidle.protocol.core.RoomFrame;
+
+
 import com.sidle.protocol.core.RoomLine;
-import com.sidle.protocol.core.RoomRecord;
-import com.sidle.protocol.core.RoomRoster;
+
+
 import com.sidle.protocol.core.SelfGating;
 import com.sidle.protocol.core.SpeedDetector;
 import com.sidle.protocol.core.Time;

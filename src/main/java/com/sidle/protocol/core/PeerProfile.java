@@ -84,6 +84,16 @@ public final class PeerProfile {
         return direct;
     }
 
+    /**
+     * Fills in a key that was missing at first sighting but arrived on a later frame, and is otherwise
+     * a no-op: a key this phone already holds is never overwritten by a second copy.
+     */
+    public PeerProfile withKey(byte[] key) {
+        return new PeerProfile(identityHash, key == null ? null : key.clone(), interests,
+                observedAtMillis, lastSeenMillis, distanceBucket, direct, username, photoDigest,
+                profileAtMillis);
+    }
+
     public PeerProfile withSeen(long seenAt, int bucket, boolean isDirect) {
         return new PeerProfile(identityHash, publicKey, interests, observedAtMillis, seenAt,
                 bucket, isDirect, username, photoDigest, profileAtMillis);

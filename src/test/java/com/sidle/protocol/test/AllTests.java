@@ -15,12 +15,8 @@ public final class AllTests {
         RoomFlowTests.register();
         RoomLineTests.register();
         FloodPolicyTests.register();
-        RoomMembershipTests.register();
-        RoomDirectoryTests.register();
-        RoomRosterTests.register();
         EnvelopeTests.register();
         MessageRecordTests.register();
-        RoomRecordTests.register();
         PeerProfileTests.register();
         ProfileTests.register();
         HistoryMergeTests.register();
@@ -28,7 +24,6 @@ public final class AllTests {
         PhotoIndexTests.register();
         NearbyViewTests.register();
         UiTextTests.register();
-        AffinityGroupTests.register();
         JpegExifTests.register();
         SimulationMeshTests.register();
         Harness.finish();
