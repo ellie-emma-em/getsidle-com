@@ -6,11 +6,10 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.sidle.protocol.core.FloodPolicy;
-import com.sidle.protocol.core.GroupChat;
 import com.sidle.protocol.core.PeerProfile;
 import com.sidle.protocol.core.GroupId;
 import com.sidle.protocol.core.RoomLine;
-import com.sidle.protocol.core.RoomRecord;
+import com.sidle.protocol.core.OpenRoom;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -28,7 +27,8 @@ import java.util.Collections;
  * common — while being shown waits for the author's key.
  *
  * <p>Two: blocking a person ends the direct-message conversation. Their frames were already
- * refused; now the private chat, its transcript and anything of theirs still queued go too.
+ * refused; now the private chat, its transcript and anything of theirs still queued go too. Blocking
+ * leaves the open room alone: a room is not a private chat, so blocking one person never empties it.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -107,52 +107,36 @@ public final class ConversationRulesTest {
     public void blockingEndsThePrivateChat() {
         phones("blocking-a");
         String peer = peerVault.identityHash();
-        GroupChat chat = GroupChat.createPrivate(GroupId.fromSeed("private"), "Ruth",
-                vault.identity()).withInvite(peerVault.identity()).withJoin(peerVault.identity());
-        store.putRoom(new RoomRecord(chat, T0, T0, ""));
+        // The private chat is opened the moment the phone holds the peer's key and sends to them,
+        // which the open-room-first scan has done here. The transcript is only the two DM lines.
         store.sendMessage(peer, "hello", System.currentTimeMillis());
-        assertFalse(store.messagesWith(peer).isEmpty());
-        assertTrue(store.pendingEnvelopeCount() > 0);
+        assertFalse("the private chat has a line", store.messagesWith(peer).isEmpty());
+        assertTrue("the message is still waiting to be sent", store.pendingEnvelopeCount() > 0);
 
         assertTrue(store.setBlocked(peer, true));
         assertTrue("the conversation is ended, not just muted", store.endDirectChatWith(peer));
 
         assertTrue("no direct messages left", store.messagesWith(peer).isEmpty());
-        assertTrue("the private chat is gone", store.rooms().isEmpty());
         assertEquals("and nothing addressed to them is still queued", 0,
                 store.pendingEnvelopeCount());
         assertTrue("their frames are still refused", store.isBlocked(peer));
     }
 
     @Test
-    public void blockingEndsAnUnansweredInvitationToo() {
-        phones("blocking-d");
-        String peer = peerVault.identityHash();
-        GroupChat chat = GroupChat.createPrivate(GroupId.fromSeed("private"), "Ruth",
-                vault.identity()).withInvite(peerVault.identity());
-        store.putRoom(new RoomRecord(chat, T0, T0, ""));
-        assertEquals(1, store.rooms().size());
-
-        store.setBlocked(peer, true);
-        store.endDirectChatWith(peer);
-
-        assertTrue("an invitation nobody answered is not left standing", store.rooms().isEmpty());
-    }
-
-    @Test
     public void blockingDoesNotEmptyARoom() {
         phones("blocking-b");
-        GroupChat room = GroupChat.createRoom(GroupId.fromSeed("gate"), "Gate", vault.identity())
-                .withJoin(peerVault.identity());
-        store.putRoom(new RoomRecord(room, T0, T0, ""));
-        store.sendRoomLine(room.id().value(), "anyone here?", T0);
+        String peer = peerVault.identityHash();
+        store.sendMessage(peer, "hello", T0);
+        store.sendRoomLine(OpenRoom.id().value(), "anyone here?", T0);
 
-        store.setBlocked(peerVault.identityHash(), true);
-        store.endDirectChatWith(peerVault.identityHash());
+        assertTrue("the phone is in the open room the whole time",
+                store.messagesIn(OpenRoom.id().value()).size() >= 1);
 
-        assertEquals("a room is not a direct message: it stays", 1, store.rooms().size());
-        assertEquals("and this phone's own line in it stays too", 1,
-                store.messagesIn(room.id().value()).size());
+        assertTrue(store.setBlocked(peer, true));
+        store.endDirectChatWith(peer);
+
+        assertEquals("blocking one person does not empty the open room, which is not a chat", 1,
+                store.messagesIn(OpenRoom.id().value()).size());
     }
 
     @Test

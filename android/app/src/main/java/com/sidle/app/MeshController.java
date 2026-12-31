@@ -10,11 +10,8 @@ import android.util.Log;
 
 import com.sidle.protocol.core.BucketedDistance;
 import com.sidle.protocol.core.BucketedRssi;
-
 import com.sidle.protocol.core.Cell;
 import com.sidle.protocol.core.Envelope;
-import com.sidle.protocol.core.GroupChat;
-import com.sidle.protocol.core.GroupId;
 import com.sidle.protocol.core.Identity;
 import com.sidle.protocol.core.InterestMatcher;
 import com.sidle.protocol.core.InterestSet;
@@ -80,7 +77,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
      * rare enough that a room is not a broadcast station: every member does it, so one voice in any
      * group covers the room.
      */
-    private static final long ADVERTISE_INTERVAL_MILLIS = 30_000L;
 
     private final Context context;
     private final IdentityVault vault;
@@ -110,13 +106,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     private String failure;
     private long lastSyncAtMillis;
     private RangeWatch watch = RangeWatch.empty();
-    /**
-     * Rooms other people have said exist, deduplicated and timed out by the core. Deliberately in
-     * memory: the list is a picture of what is reachable now, and a room that nobody has mentioned
-     * for a quarter of an hour has no business being offered after a restart.
-     */
-    private RoomDirectory directory = RoomDirectory.empty();
-    private long advertisedAtMillis;
     /** Peers whose key this phone holds and to whom it has already published its own name. */
     private final LinkedHashSet<String> profileSentTo = new LinkedHashSet<String>();
     /** The instant {@link #watch} was last read as a snapshot, which is what makes silence visible. */
@@ -655,81 +644,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         return photoInbox.total(peerId, profile.photoDigest());
     }
 
-    // ---- groups ----
-
-    /** The groups this phone keeps, in the order they were made. */
-    public synchronized List<AffinityGroup> affinityGroups() {
-        return store.groups();
-    }
-
-    /**
-     * Keeps a new group of people under a name.
-     *
-     * <p>Local only: nothing here is announced. The id is random so that a group cannot be guessed or
-     * collide with another phone's, and the members are identity hashes, never names.
-     */
-    public synchronized String createAffinityGroup(String name, Collection<String> members) {
-        byte[] id = new byte[16];
-        random.nextBytes(id);
-        AffinityGroup group = AffinityGroup.create(hex(id), name, members, now());
-        store.putGroup(group);
-        addEvent("Group " + group.name() + " with " + group.size() + " people");
-        notifyState();
-        return group.id();
-    }
-
-    public synchronized void removeAffinityGroup(String groupId) {
-        AffinityGroup group = store.group(groupId);
-        if (store.removeGroup(groupId)) {
-            addEvent("Removed the group " + (group == null ? "?" : group.name()));
-            notifyState();
-        }
-    }
-
-    /**
-     * Invites everybody in a group to a room, in one action.
-     *
-     * <p>The plan comes from the core, which knows the ceiling, who is already in the room and who has an
-     * invitation outstanding, so one tap cannot become twenty invitations or repeat one that is already
-     * unanswered. A phone this app holds no key for is counted as skipped rather than silently dropped.
-     */
-    public synchronized int inviteGroupToRoom(String roomId, String groupId) {
-        RoomRecord record = requireRoom(roomId);
-        requireMembership(record, "Only members of this room can invite somebody");
-        AffinityGroup group = requireGroup(groupId);
-        java.util.LinkedHashSet<String> inRoom = new java.util.LinkedHashSet<String>();
-        inRoom.addAll(record.joinedIds());
-        // A blocked phone is one this person has already decided not to talk to: inviting it through a
-        // group would be a way around that decision.
-        inRoom.addAll(store.blocked());
-        java.util.LinkedHashSet<String> invited = new java.util.LinkedHashSet<String>();
-        invited.addAll(record.invitedIds());
-        BulkInvite.Plan plan = BulkInvite.plan(group, inRoom, invited,
-                vault.identityHash(), BulkInvite.MAX_INVITES);
-        int sent = 0;
-        for (String member : plan.invitees()) {
-            try {
-                inviteToRoom(roomId, member);
-                sent++;
-            } catch (IllegalStateException refused) {
-                // One phone with no key, or an invitation still outstanding, does not stop the rest.
-                addEvent("Could not invite " + shortId(member) + ": " + refused.getMessage());
-            }
-        }
-        addEvent("Invited " + sent + " of " + plan.size() + " from " + group.name()
-                + (plan.skipped() == 0 ? "" : " (" + plan.skipped() + " already here or without a key)"));
-        notifyState();
-        return sent;
-    }
-
-    private AffinityGroup requireGroup(String groupId) {
-        AffinityGroup group = store.group(groupId);
-        if (group == null) {
-            throw new IllegalStateException("That group is not on this phone");
-        }
-        return group;
-    }
-
     private static String hex(byte[] bytes) {
         StringBuilder text = new StringBuilder(bytes.length * 2);
         for (byte value : bytes) {
@@ -810,7 +724,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         if (known.hasVerifiedName() && claimed.updatedAtMillis() <= known.profileAtMillis()) {
             return;
         }
-        store.upsertProfile(known.withName(claimed.name(), claimed.photoDigest(),
+        store.upsertPeer(known.withName(claimed.name(), claimed.photoDigest(),
                 claimed.updatedAtMillis()));
         addEvent("Now calling " + shortId(senderId) + " \"" + claimed.name() + "\"");
         notifyState();
@@ -845,339 +759,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         return store.messagesIn(OpenRoom.id().value());
     }
 
-    // ---- private rooms ----
-    //
-    // The open room needs no membership: range is the only qualification. A private room does, and
-    // every change to it is one sealed frame per person it concerns. The rules for what a frame
-    // means live in the core (GroupChat, RoomFrame, both tested); this class only decides who to
-    // tell and what to store.
-
-    /** Every private room this phone knows about, oldest first. */
-    public synchronized List<RoomRecord> rooms() {
-        return store.rooms();
-    }
-
-    public synchronized RoomRecord room(String roomId) {
-        return store.room(roomId);
-    }
-
-    /**
-     * Founds a room. The id comes from this phone's identity and a random value, so no two rooms
-     * collide and the id says nothing about who is in it.
-     *
-     * <p>A room starts with exactly one member and can stay that way: it is named, it is advertised
-     * so that people in range can see it exists, and it holds no key because a room holds no secret.
-     * Anybody may join it and anybody may leave it, without asking this phone.
-     */
-    public synchronized String createRoom(String name) {
-        long now = now();
-        GroupId id = GroupId.fromSeed(vault.identityHash() + ":" + UUID.randomUUID());
-        GroupChat chat = GroupChat.createRoom(id, name, vault.identity());
-        store.putRoom(new RoomRecord(chat, now, now, ""));
-        directory = directory.without(id.value());
-        addEvent("Room created: " + chat.name());
-        advertiseRooms(now);
-        notifyState();
-        return id.value();
-    }
-
-    /**
-     * Starts a private chat: two people, an invitation and an answer. This is the only thing in the
-     * app that is sealed, and it is sealed because exactly one person was asked and answered. There
-     * is no third seat to offer.
-     */
-    public synchronized String createPrivateChat(String name, String peerId) {
-        if (peerId == null || !validId(peerId) || peerId.equals(vault.identityHash())) {
-            throw new IllegalArgumentException("A private chat needs somebody else");
-        }
-        long now = now();
-        GroupId id = GroupId.fromSeed(vault.identityHash() + ":" + UUID.randomUUID());
-        GroupChat chat = GroupChat.createPrivate(id, name, vault.identity());
-        store.putRoom(new RoomRecord(chat, now, now, ""));
-        // Nothing to hand over: a private chat is sealed by the envelope every line travels in, which
-        // needs no shared secret and no rotation when one of the two leaves.
-        inviteToRoom(id.value(), peerId);
-        addEvent("Private chat with " + shortId(peerId));
-        notifyState();
-        return id.value();
-    }
-
-    /**
-     * Joins a room that was heard about, or rejoins one this phone left. Joining needs no invitation
-     * and no permission: a room is a channel. The room is created on this phone if it was only a line
-     * in the list until now, which is how a room of one becomes a room of two.
-     */
-    public synchronized void joinRoom(String roomId, String name, String announcedBy) {
-        long now = now();
-        String self = vault.identityHash();
-        RoomRecord record = store.room(roomId);
-        if (record == null) {
-            GroupChat created = GroupChat.createRoom(GroupId.of(roomId),
-                    name == null ? "Room" : name, vault.identity());
-            record = new RoomRecord(created, now, now, "");
-        } else if (record.chat().kind() != GroupChat.Kind.ROOM) {
-            throw new IllegalStateException("That is a private chat, not a room. It needs an "
-                    + "invitation and an answer from the other person.");
-        }
-        GroupChat joined = record.chat();
-        boolean changed = false;
-        if (!joined.isMember(vault.identity())) {
-            joined = joined.withJoin(vault.identity());
-            changed = true;
-        }
-        // The phone that announced the room holds it: for a channel, holding it is being in it.
-        // That is a local observation, not a membership check -- nothing here asks them.
-        if (announcedBy != null && validId(announcedBy) && !announcedBy.equals(self)
-                && !joined.isMember(Identity.fromIdentityHash(announcedBy))) {
-            joined = joined.withJoin(Identity.fromIdentityHash(announcedBy));
-            changed = true;
-        }
-        if (changed) {
-            record = record.withChat(joined, record.namedAtMillis());
-        }
-        store.putRoom(record);
-        directory = directory.without(roomId);
-        // Say that this phone is in it, so the people already there can be heard and can hear back.
-        RoomFrame here = RoomFrame.join(record.groupId(), vault.identity(), now);
-        for (String member : record.joinedIds()) {
-            if (!member.equals(self)) {
-                sendFrameTo(member, here, now);
-            }
-        }
-        addEvent("Joined " + record.title());
-        advertiseRooms(now);
-        notifyState();
-    }
-
-    /**
-     * The rooms other people in range say exist, minus the ones this phone is already in or has left,
-     * and minus anything announced by somebody it blocked. Deduplicated by the core: five members of
-     * one room are one line.
-     */
-    public synchronized List<RoomDirectory.Entry> availableRooms() {
-        long now = now();
-        ArrayList<RoomRecord> known = new ArrayList<RoomRecord>(store.rooms());
-        java.util.HashSet<String> already = new java.util.HashSet<String>();
-        for (RoomRecord record : known) {
-            already.add(record.id());
-        }
-        ArrayList<RoomDirectory.Entry> offered = new ArrayList<RoomDirectory.Entry>();
-        for (RoomDirectory.Entry entry : directory.prune(now).entries(now, already)) {
-            if (!store.isBlocked(entry.fromId())) {
-                offered.add(entry);
-            }
-        }
-        return offered;
-    }
-
-    /**
-     * Says, to everyone in range, that this phone is in these rooms. Sent on a timer and again
-     * whenever something about a room changes, because the list everybody sees is only ever what has
-     * been heard lately. Rooms only: a private chat is not advertised, or it would be a room.
-     */
-    private void advertiseRooms(long now) {
-        if (!online) {
-            return;
-        }
-        ArrayList<RoomRecord> rooms = new ArrayList<RoomRecord>();
-        for (RoomRecord record : store.rooms()) {
-            if (record.chat().kind() == GroupChat.Kind.ROOM
-                    && record.isMember(vault.identityHash())) {
-                rooms.add(record);
-            }
-        }
-        if (rooms.isEmpty()) {
-            return;
-        }
-        List<Identity> audience = OpenRoom.audience(watch, VisibilityRules.none(),
-                vault.identity(), now);
-        for (Identity peer : audience) {
-            String peerId = peer.identityHash();
-            PeerProfile profile = store.profile(peerId);
-            if (profile == null || !profile.hasPublicKey()) {
-                continue;
-            }
-            for (RoomRecord record : rooms) {
-                // Relayed, not flooded: one announcement per room per neighbour per interval is enough
-                // for everybody they in turn reach.
-                sendFrameTo(peerId, RoomFrame.advertise(record.groupId(), record.title(), now), now);
-            }
-        }
-        advertisedAtMillis = now;
-    }
-
-    /**
-     * Renames a room and tells every accepted member. Only a member who accepted may do this, which
-     * the core enforces; the message here is only about what the screen should say.
-     */
-    public synchronized void renameRoom(String roomId, String name) {
-        RoomRecord record = requireRoom(roomId);
-        long now = now();
-        GroupChat renamed;
-        try {
-            renamed = record.chat().withName(vault.identity(), name);
-        } catch (IllegalStateException refused) {
-            throw new IllegalStateException("Only members of this room can rename it", refused);
-        }
-        store.putRoom(record.withChat(renamed, now));
-        RoomFrame frame = RoomFrame.rename(renamed.id(), renamed.name(), now);
-        for (String member : record.joinedIds()) {
-            if (!member.equals(vault.identityHash())) {
-                sendFrameTo(member, frame, now);
-            }
-        }
-        addEvent("Room renamed: " + renamed.name());
-        notifyState();
-    }
-
-    /**
-     * Offers somebody a place in a room. The invitation is a frame carrying the room's name, because
-     * the invitee has to be able to read what it is being asked to join before it agrees. Nothing
-     * about the room travels in the clear: the frame is sealed to that one phone.
-     */
-    public synchronized void inviteToRoom(String roomId, String peerId) {
-        RoomRecord record = requireRoom(roomId);
-        requireMembership(record, "Only members of this room can invite somebody");
-        long now = now();
-        if (record.chat().kind() == GroupChat.Kind.ROOM) {
-            // A room needs no permission to enter, so its invitation is a welcome with a notification
-            // on it. Nothing is written into the ledger: being asked into a channel never made anybody
-            // a member, and the ledger is about consent, which a room does not ask for.
-            long welcomedAt = store.inviteSentAt(roomId, peerId);
-            if (welcomedAt > 0L && now - welcomedAt < InviteLedger.PENDING_TTL_MS) {
-                throw new IllegalStateException("That welcome was sent recently. The room is in "
-                        + "their list either way; it can be sent again in about twenty minutes.");
-            }
-            if (!sendFrameTo(peerId, RoomFrame.welcome(record.groupId(), record.title(), now), now)) {
-                throw new IllegalStateException("Sidle has no key for this phone yet. Meet once in "
-                        + "the open room, then welcome them.");
-            }
-            store.markInvited(roomId, peerId, now);
-            addEvent("Welcomed " + shortId(peerId) + " to " + record.title());
-            notifyState();
-            return;
-        }
-        if (record.chat().joinedCount() >= GroupChat.PRIVATE_CHAT_SIZE) {
-            throw new IllegalStateException("A private chat is two people. Make a room if you want "
-                    + "to talk to a group.");
-        }
-        long sentAt = store.inviteSentAt(roomId, peerId);
-        if (sentAt > 0L && now - sentAt < InviteLedger.PENDING_TTL_MS && record.isInvited(peerId)) {
-            throw new IllegalStateException("That invitation is still waiting for an answer. "
-                    + "It can be sent again in about twenty minutes.");
-        }
-        GroupChat invited = record.chat().withInvite(Identity.fromIdentityHash(peerId));
-        if (sendFrameTo(peerId, RoomFrame.invite(invited.id(), invited.name(), now), now)) {
-            store.markInvited(roomId, peerId, now);
-            store.putRoom(record.withChat(invited, record.namedAtMillis()));
-            addEvent("Invited " + shortId(peerId) + " to " + invited.name());
-            notifyState();
-            return;
-        }
-        throw new IllegalStateException("Sidle has no key for this phone yet. Meet once in the "
-                + "open room, then invite.");
-    }
-
-    /** Accepts an invitation: from here on this phone is a member and can read and speak. */
-    public synchronized void acceptInvite(String roomId) {
-        RoomRecord record = requireRoom(roomId);
-        if (!record.awaitingAnswer(vault.identityHash())) {
-            throw new IllegalStateException("There is no invitation to accept");
-        }
-        long now = now();
-        GroupChat joined = record.chat().withJoin(vault.identity());
-        store.putRoom(record.withChat(joined, record.namedAtMillis()));
-        if (!record.invitedBy().isEmpty()) {
-            sendFrameTo(record.invitedBy(), RoomFrame.accept(joined.id(), now), now);
-        }
-        addEvent("Joined " + joined.name());
-        notifyState();
-    }
-
-    /** Declines an invitation. The room stays on this phone as a fact; it just is not joined. */
-    public synchronized void declineInvite(String roomId) {
-        RoomRecord record = requireRoom(roomId);
-        if (!record.awaitingAnswer(vault.identityHash())) {
-            throw new IllegalStateException("There is no invitation to decline");
-        }
-        long now = now();
-        store.putRoom(record.withChat(record.chat().withLeave(vault.identity()),
-                record.namedAtMillis()));
-        if (!record.invitedBy().isEmpty()) {
-            sendFrameTo(record.invitedBy(), RoomFrame.decline(record.groupId(), now), now);
-        }
-        addEvent("Declined " + record.title());
-        notifyState();
-    }
-
-    /**
-     * Leaves a room. Being out of range is not leaving, so this is the only way out; the history
-     * stays on this phone and on every other member's, and the rest of the room is told.
-     */
-    public synchronized void leaveRoom(String roomId) {
-        RoomRecord record = requireRoom(roomId);
-        requireMembership(record, "This phone is not in this room");
-        long now = now();
-        store.putRoom(record.withChat(record.chat().withLeave(vault.identity()),
-                record.namedAtMillis()));
-        RoomFrame frame = RoomFrame.leave(record.groupId(), now);
-        for (String member : record.joinedIds()) {
-            if (!member.equals(vault.identityHash())) {
-                sendFrameTo(member, frame, now);
-            }
-        }
-        addEvent("Left " + record.title());
-        notifyState();
-    }
-
-    /** Removes somebody else. Telling the room is the whole point: silence would leave them able. */
-    public synchronized void revokeFromRoom(String roomId, String peerId) {
-        RoomRecord record = requireRoom(roomId);
-        requireMembership(record, "Only members of this room can remove somebody");
-        if (record.chat().kind() == GroupChat.Kind.ROOM) {
-            // A channel has no door to shut: anybody may be in a room, and blocking is how a person
-            // stops hearing somebody. Removing them from the room would claim an authority the room
-            // does not have and everybody else would ignore.
-            throw new IllegalStateException("Nobody can be removed from a room. Block them instead.");
-        }
-        if (peerId.equals(vault.identityHash())) {
-            throw new IllegalStateException("Use Leave to leave a room");
-        }
-        long now = now();
-        GroupChat next = record.chat().withLeave(Identity.fromIdentityHash(peerId));
-        store.putRoom(record.withChat(next, record.namedAtMillis()));
-        RoomFrame frame = RoomFrame.revoke(record.groupId(), Identity.fromIdentityHash(peerId),
-                now);
-        for (String member : record.joinedIds()) {
-            if (!member.equals(vault.identityHash()) && !member.equals(peerId)) {
-                sendFrameTo(member, frame, now);
-            }
-        }
-        addEvent("Removed " + shortId(peerId) + " from " + record.title());
-        notifyState();
-    }
-
-    /** Says something in a room this phone is in: one signed line, offered to the mesh. */
-    public synchronized String sendRoomMessage(String roomId, String text) {
-        RoomRecord room = requireRoom(roomId);
-        requireMembership(room, "This phone is not in this room");
-        if (!gating.allowsMessaging()) {
-            throw new IllegalStateException("Sending is disabled while driving");
-        }
-        long now = now();
-        MessageRecord record = store.sendRoomLine(roomId, text, now);
-        addEvent("Said it in " + room.title());
-        if (online) {
-            ble.requestSync();
-        }
-        notifyState();
-        return record.id();
-    }
-
-    /** Messages in a private room. The open room's own method above stays as it was. */
-    public synchronized List<MessageRecord> roomMessages(String roomId) {
-        return store.messagesIn(roomId);
-    }
 
     // ---- blocking ----
     //
@@ -1218,44 +799,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         }
     }
 
-    // ---- hiding a member inside one room ----
-    //
-    // Hiding is not blocking and not removing: the member keeps their place, keeps receiving
-    // everything, and can still speak — this phone simply does not put their lines on the screen.
-    // It is the one setting that changes what one person sees without changing what the room is.
-
-    public synchronized Set<String> hiddenIn(String roomId) {
-        return store.hiddenIn(roomId);
-    }
-
-    public synchronized void hideInRoom(String roomId, String peerId) {
-        if (store.hideInRoom(roomId, peerId)) {
-            addEvent("Hid " + shortId(peerId) + " in " + roomTitleOf(roomId));
-            notifyState();
-        }
-    }
-
-    public synchronized void unhideInRoom(String roomId, String peerId) {
-        if (store.unhideInRoom(roomId, peerId)) {
-            addEvent("Showing " + shortId(peerId) + " again in " + roomTitleOf(roomId));
-            notifyState();
-        }
-    }
-
-    // ---- invitation age ----
-    //
-    // An invitation that has gone unanswered for longer than the core's pending window is treated
-    // as lost rather than refused: the sender may offer it again, and the invitee may still accept
-    // the old one. A lost frame is not a decision, so nothing is thrown away on either side.
-
-    public synchronized boolean inviteExpired(String roomId, String peerId) {
-        long sentAt = store.inviteSentAt(roomId, peerId);
-        if (sentAt <= 0L) {
-            return false;
-        }
-        return now() - sentAt >= InviteLedger.PENDING_TTL_MS;
-    }
-
     // ---- backup ----
 
     /** The whole store as JSON, for safekeeping on a drive the owner chooses. */
@@ -1274,48 +817,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         return summary;
     }
 
-    private String roomTitleOf(String roomId) {
-        RoomRecord room = store.room(roomId);
-        return room == null ? "that room" : room.title();
-    }
-
-    /**
-     * Who is in a room, with the ones this phone can hear at this moment marked.
-     *
-     * <p>Two different kinds of fact meet here and the roster keeps them apart. Membership is a decision
-     * somebody made and it stands; being in range is an observation that expires after the same silence as
-     * everything else, so this is a picture and not a promise -- ask again in a minute and it may name a
-     * different set of people as reachable. Null when there is no such room.
-     */
-    public synchronized RoomRoster roomRoster(String roomId) {
-        RoomRecord room = store.room(roomId);
-        if (room == null) {
-            return null;
-        }
-        return RoomRoster.of(room, nearbyView(), store.hiddenIn(roomId), vault.identityHash());
-    }
-
-    /** Peers this phone could invite: it holds their key and they are not already in the room. */
-    public synchronized List<PeerProfile> invitable(String roomId) {
-        RoomRecord room = store.room(roomId);
-        ArrayList<PeerProfile> candidates = new ArrayList<PeerProfile>();
-        for (PeerProfile profile : store.profiles()) {
-            if (profile == null || !profile.hasPublicKey()) {
-                continue;
-            }
-            if (profile.identityHash().equals(vault.identityHash())
-                    || store.isBlocked(profile.identityHash())) {
-                continue;
-            }
-            if (room != null && (room.isMember(profile.identityHash())
-                    || room.isInvited(profile.identityHash()))) {
-                continue;
-            }
-            candidates.add(profile);
-        }
-        return candidates;
-    }
-
     /** How many other phones are reachable right now; this phone is not one of them. */
     public synchronized int othersInRange() {
         return OpenRoom.othersInRange(watch, VisibilityRules.none(), vault.identity(), now());
@@ -1332,9 +833,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
      */
     public synchronized void tickPresence() {
         long now = now();
-        if (now - advertisedAtMillis >= ADVERTISE_INTERVAL_MILLIS) {
-            advertiseRooms(now);
-        }
         RangeWatch snapshot = watch;
         long before = watchObservedAtMillis;
         watchObservedAtMillis = now;
@@ -1667,7 +1165,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                 && Arrays.equals(known.publicKey(), publicKey)
                 ? known.withSeen(now, bucket, true).withInterests(keys, now, bucket)
                 : new PeerProfile(id, publicKey, keys, now, now, bucket, true);
-        store.upsertProfile(fresh);
+        store.upsertPeer(fresh);
         sawPeer(id, now);
         Cell cell = new Cell(Identity.fromIdentityHash(id), now, BucketedDistance.NEAR);
         transport.onReceive(cell, InterestSet.fromKeys(keys, now));
@@ -1712,7 +1210,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         transport.flushOutgoingFrames();
         PeerProfile existing = store.profile(id);
         if (existing == null) {
-            store.upsertProfile(new PeerProfile(id, null,
+            store.upsertPeer(new PeerProfile(id, null,
                     Collections.<String>emptySet(), observed, now, bucket, false));
         }
         addEvent("Relayed peer " + shortId(id));
@@ -1808,11 +1306,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             addEvent("Refused a line signed as " + shortId(author) + ": the signature did not fit");
             return;
         }
-        if (received.kind == LocalStore.Received.FOREIGN) {
-            addEvent((received.carried ? "Carried" : "Did not carry") + " a line in "
-                    + roomTitleOf(line.room().value()) + " without reading it");
-            return;
-        }
         if (received.kind == LocalStore.Received.BLOCKED) {
             // Blocking is silence in both directions, and nothing about it is announced.
             return;
@@ -1833,10 +1326,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             // An envelope we could read, or one addressed to us, means its sender was here.
             sawPeer(sender, now);
             publishProfileTo(sender, now);
-        }
-        if (received.frame != null) {
-            handleRoomFrame(received.frame, sender, now);
-            return;
         }
         if (received.message != null) {
             addEvent("Received encrypted message from " + shortId(sender));
@@ -1953,208 +1442,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         notifyState();
     }
 
-    /**
-     * Acts on one membership frame.
-     *
-     * <p>Every branch begins by asking whether the sender is entitled to say this, because a frame
-     * arrives sealed but not necessarily from a member: anybody who once met this phone can address
-     * it. An invitation is the one frame that can create a room here, and even then the room is only
-     * a pending question until somebody accepts it.
-     */
-    private void handleRoomFrame(RoomFrame frame, String senderId, long now) {
-        String self = vault.identityHash();
-        RoomRecord record = store.room(frame.room().value());
-        Identity sender = Identity.fromIdentityHash(senderId);
-        try {
-            switch (frame.kind()) {
-                case ADVERTISE: {
-                    // Somebody in range says a room exists. It becomes one deduplicated line in the
-                    // list everybody sees; five members of one room say it five times and the list
-                    // still has one line, with the newest name.
-                    if (senderId.equals(self) || store.isBlocked(senderId)) {
-                        return;
-                    }
-                    boolean fresh = directory.find(frame.room().value(), now) == null;
-                    directory = directory.prune(now).with(frame, senderId, now);
-                    if (fresh) {
-                        addEvent("Room in range: " + frame.name());
-                        notifyState();
-                    }
-                    return;
-                }
-                case WELCOME: {
-                    // A personal welcome, with a notification on it. It grants nothing: the room was
-                    // joinable from the list before this frame arrived, and it stays joinable if this
-                    // phone declines. All it adds is that a person thought of you.
-                    if (record == null) {
-                        java.util.LinkedHashMap<Identity, GroupChat.Membership> members =
-                                new java.util.LinkedHashMap<Identity, GroupChat.Membership>();
-                        members.put(Identity.fromIdentityHash(self), GroupChat.Membership.INVITED);
-                        members.put(sender, GroupChat.Membership.JOINED);
-                        GroupChat chat = GroupChat.restore(frame.room(), GroupChat.Kind.ROOM,
-                                frame.name(), members);
-                        store.putRoom(new RoomRecord(chat, now, frame.stampMillis(), senderId));
-                        addEvent(shortId(senderId) + " says " + chat.name() + " is open");
-                        notifyState();
-                        return;
-                    }
-                    if (record.chat().kind() != GroupChat.Kind.ROOM
-                            || record.isMember(self) || record.isInvited(self)) {
-                        return;
-                    }
-                    store.putRoom(record.withChat(record.chat().withInvite(
-                            Identity.fromIdentityHash(self)), record.namedAtMillis())
-                            .withInviter(senderId));
-                    addEvent(shortId(senderId) + " welcomes you to " + record.title());
-                    notifyState();
-                    return;
-                }
-                case INVITE: {
-                    if (record == null) {
-                        java.util.LinkedHashMap<Identity, GroupChat.Membership> members =
-                                new java.util.LinkedHashMap<Identity, GroupChat.Membership>();
-                        members.put(Identity.fromIdentityHash(self), GroupChat.Membership.INVITED);
-                        members.put(sender, GroupChat.Membership.JOINED);
-                        GroupChat chat = GroupChat.restore(frame.room(), GroupChat.Kind.PRIVATE,
-                                frame.name(), members);
-                        store.putRoom(new RoomRecord(chat, now, frame.stampMillis(), senderId));
-                        addEvent("Invited to " + chat.name());
-                    } else if (record.isDeparted(self)) {
-                        // Somebody is offering this room again after we left or were removed.
-                        store.putRoom(record.withChat(record.chat().withInvite(
-                                Identity.fromIdentityHash(self)), record.namedAtMillis())
-                                .withInviter(senderId));
-                        addEvent("Invited back to " + record.title());
-                    } else {
-                        addEvent("Ignored a repeat invitation to " + record.title());
-                        return;
-                    }
-                    notifyState();
-                    return;
-                }
-                case ACCEPT: {
-                    if (record == null || !record.isMember(self) || !record.isInvited(senderId)) {
-                        addEvent("Ignored an acceptance nobody asked for");
-                        return;
-                    }
-                    GroupChat joined = record.chat().withJoin(sender);
-                    store.clearInvite(record.id(), senderId);
-                    store.putRoom(record.withChat(joined, record.namedAtMillis()));
-                    addEvent(shortId(senderId) + " joined " + joined.name());
-                    RoomFrame announcement = RoomFrame.join(joined.id(), sender, now);
-                    for (String member : record.joinedIds()) {
-                        if (!member.equals(self) && !member.equals(senderId)) {
-                            sendFrameTo(member, announcement, now);
-                        }
-                    }
-                    notifyState();
-                    return;
-                }
-                case JOIN: {
-                    boolean channel = record != null
-                            && record.chat().kind() == GroupChat.Kind.ROOM;
-                    if (record == null || (!channel && !record.isMember(senderId))) {
-                        addEvent("Ignored a join from outside the room");
-                        return;
-                    }
-                    Identity member = frame.subject();
-                    if (member.identityHash().equals(self)
-                            || store.isBlocked(member.identityHash())
-                            || record.isMember(member.identityHash())) {
-                        return;
-                    }
-                    // In a room nobody needs to have been asked, so a join is a fact, not a request.
-                    // In a private chat the invitation still has to exist, and it is what is checked.
-                    GroupChat next = channel || record.isInvited(member.identityHash())
-                            ? record.chat().withJoin(member)
-                            : record.chat().withInvite(member).withJoin(member);
-                    store.putRoom(record.withChat(next, record.namedAtMillis()));
-                    addEvent(shortId(member.identityHash()) + " joined "
-                            + next.name());
-                    notifyState();
-                    return;
-                }
-                case RENAME: {
-                    if (record == null || !record.isMember(senderId)) {
-                        addEvent("Ignored a rename from outside the room");
-                        return;
-                    }
-                    if (frame.stampMillis() < record.namedAtMillis()) {
-                        return;
-                    }
-                    GroupChat renamed = record.chat().withName(sender, frame.name());
-                    store.putRoom(record.withChat(renamed, frame.stampMillis()));
-                    addEvent("Room renamed: " + renamed.name());
-                    notifyState();
-                    return;
-                }
-                case DECLINE: {
-                    if (record == null || !record.isInvited(senderId)) {
-                        addEvent("Ignored a refusal nobody asked for");
-                        return;
-                    }
-                    store.clearInvite(record.id(), senderId);
-                    store.putRoom(record.withChat(record.chat().withLeave(sender),
-                            record.namedAtMillis()));
-                    addEvent(shortId(senderId) + " declined " + record.title());
-                    notifyState();
-                    return;
-                }
-                case LEAVE: {
-                    if (record == null || !record.isMember(senderId)) {
-                        addEvent("Ignored a departure from outside the room");
-                        return;
-                    }
-                    store.clearInvite(record.id(), senderId);
-                    store.putRoom(record.withChat(record.chat().withLeave(sender),
-                            record.namedAtMillis()));
-                    addEvent(shortId(senderId) + " left " + record.title());
-                    notifyState();
-                    return;
-                }
-                case REVOKE: {
-                    if (record == null || !record.isMember(senderId)) {
-                        addEvent("Ignored a removal from outside the room");
-                        return;
-                    }
-                    Identity subject = frame.subject();
-                    store.putRoom(record.withChat(record.chat().withLeave(subject),
-                            record.namedAtMillis()));
-                    if (subject.identityHash().equals(self)) {
-                        addEvent("You were removed from " + record.title());
-                    } else {
-                        addEvent(shortId(subject.identityHash()) + " was removed from "
-                                + record.title());
-                    }
-                    notifyState();
-                    return;
-                }
-                default:
-                    addEvent("Ignored a frame this build does not know");
-            }
-        } catch (IllegalStateException refused) {
-            addEvent("Room frame refused: " + refused.getMessage());
-        }
-    }
-
-    private RoomRecord requireRoom(String roomId) {
-        RoomRecord record = store.room(roomId);
-        if (record == null) {
-            throw new IllegalStateException("This room is not on this phone");
-        }
-        return record;
-    }
-
-    private void requireMembership(RoomRecord record, String message) {
-        if (!record.isMember(vault.identityHash())) {
-            throw new IllegalStateException(message);
-        }
-    }
-
-    private boolean sendFrameTo(String peerId, RoomFrame frame, long now) {
-        return sendFrameTo(peerId, frame.encode(), now);
-    }
-
     private boolean sendFrameTo(String peerId, String text, long now) {
         return store.sendFrame(peerId, text, now) != null;
     }
@@ -2203,11 +1490,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
 
     /** The room's own name for a room line, so a notification says where the words were said. */
     private String roomTitleOf(MessageRecord message) {
-        if (!message.inRoom()) {
-            return null;
-        }
-        RoomRecord room = store.room(message.roomId());
-        return room == null ? null : room.title();
+        return message.inRoom() ? OpenRoom.title() : null;
     }
 
     private void addEvent(String line) {

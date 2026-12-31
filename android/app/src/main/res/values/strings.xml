@@ -163,6 +163,9 @@ Messages are signed on this phone, queued for the nearby mesh, and relayed by ot
     <string name="turn_off">Turn off</string>
     <!-- Peer details, portraits, and groups kept on this phone. -->
     <string name="select_people">Select</string>
+    <string name="start_chat">Start a conversation</string>
+    <string name="conversations_note">A conversation is either the open room or a private chat. The open room is everyone within reach — join it by being here, and what is said is read, not sent to you. A private chat is two people: pick somebody, answer them, and every message after that is encrypted between the two of you.</string>
+    <string name="selection_start_chat">Start a chat</string>
     <plurals name="selection_count">
         <item quantity="one">%1$d person selected</item>
         <item quantity="other">%1$d people selected</item>

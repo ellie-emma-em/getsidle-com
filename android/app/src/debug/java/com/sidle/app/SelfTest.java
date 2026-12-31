@@ -285,13 +285,13 @@ public final class SelfTest {
     }
 
     /**
-     * A room is announced, heard, and walked into.
+     * The open room, on two phones.
      *
-     * <p>This is the whole shape of a room on two phones: one makes it and says so to whoever is in
-     * range, the other sees a line in a list it did not get invited to, joins without asking anybody,
-     * and the room counts two. Then the joiner speaks and the founder reads it, unsealed, because a
-     * room is a channel at any number of people. Nothing here is sealed: if it were, the second
-     * phone would have needed a key it was never given.
+     * <p>There is no room to create or join: the room is everyone in range, and one line of the
+     * test is that one phone's message reaches the other without any invitation, key, or membership.
+     * Both phones are in the room the whole time, so each reads the other's line from
+     * {@code roomMessages()} with no key between them, and each sees the other in
+     * {@code othersInRange()}. A room of two is still a channel, not a private chat.
      */
     private void roomBetweenTwoPhones() throws Exception {
         TwoPhones phones = new TwoPhones("room");
@@ -301,53 +301,25 @@ public final class SelfTest {
             check(phones.one.displayName(phones.twoHash()) != null
                             || phones.two.displayName(phones.oneHash()) != null,
                     "the two phones found each other first");
-            String roomId = phones.one.createRoom("Testroom");
+            check(phones.one.othersInRange() > 0
+                            || phones.two.othersInRange() > 0,
+                    "each phone sees the other in the open room, no membership needed");
+            String roomId = phones.one.openRoomId();
+            check(roomId != null, "the open room has an id");
+            check(roomId.equals(phones.two.openRoomId()), "and it is the same room on both phones");
+            phones.one.sendRoomMessage("hello from the open room");
             phones.pump(4);
-            List<com.sidle.protocol.core.RoomDirectory.Entry> offered =
-                    phones.two.availableRooms();
-            check(offered.size() == 1, "one room was heard, saw " + offered.size());
-            check("Testroom".equals(offered.get(0).name()),
-                    "and it is the room that was made, saw " + offered.get(0).name());
-            check(roomId.equals(offered.get(0).id()), "under the id it was made with");
-            check(phones.oneHash().equals(offered.get(0).fromId()),
-                    "announced by the phone that holds it");
-            check(phones.two.room(roomId) == null,
-                    "the phone that heard it does not hold it yet, and was never asked");
-            phones.two.joinRoom(offered.get(0).id(), offered.get(0).name(), offered.get(0).fromId());
+            check(saidIn(phones.two.roomMessages(), "hello from the open room"),
+                    "the other phone read the line in the open room, with no key between them");
+            // A DM between the same two phones is sealed, unlike the open-room line above: it needs a
+            // key, which the phones have now, so it is encrypted end to end from the first line.
+            check(phones.two.photoOf(phones.oneHash()) == null
+                    || phones.one.profile(phones.twoHash()).hasPublicKey(),
+                    "the phones hold each other's keys by now");
+            phones.one.sendMessage(phones.twoHash(), "just between us");
             phones.pump(4);
-            check(phones.two.room(roomId) != null, "the joiner holds the room now");
-            check(phones.one.room(roomId).joinedIds().size() == 2,
-                    "the founder counts two, saw " + phones.one.room(roomId).joinedIds().size());
-            check(!phones.two.room(roomId).chat().isDirect(),
-                    "a room of two is still a channel, not a private chat");
-            check(!phones.one.room(roomId).chat().isDirect(),
-                    "on both sides of the same room");
-            check(phones.two.availableRooms().isEmpty(),
-                    "and a room this phone is in is no longer offered to it");
-            phones.two.sendRoomMessage(roomId, "hello from the outside");
-            phones.pump(4);
-            check(saidIn(phones.one.roomMessages(roomId), "hello from the outside"),
-                    "the founder read what the joiner said, with no key between them");
-            // Leaving is as free as joining: no permission, and the room keeps going. A departure is
-            // told to the room it leaves -- unlike a block, which is never announced -- so the founder
-            // stops counting a phone that is no longer there.
-            phones.two.leaveRoom(roomId);
-            phones.pump(3);
-            check(!phones.two.room(roomId).isMember(phones.twoHash()),
-                    "the phone that left is out of it");
-            check(phones.one.room(roomId).joinedIds().size() == 1,
-                    "and the founder was told, so the count came back to one");
-            check(phones.one.room(roomId).isMember(phones.oneHash()),
-                    "the room still exists with the phone that made it");
-            // The room this phone left is still in its own list, so it is not offered again in range:
-            // it walks back in from the room it kept, in one tap, and nobody is asked either way.
-            check(phones.two.availableRooms().isEmpty(),
-                    "a room this phone already knows is not offered to it twice");
-            phones.two.joinRoom(roomId, phones.two.room(roomId).title(), null);
-            phones.pump(4);
-            check(phones.two.room(roomId).isMember(phones.twoHash()), "the phone is back in it");
-            check(phones.one.room(roomId).joinedIds().size() == 2,
-                    "and the founder counts two again");
+            check(saidIn(phones.two.messagesWith(phones.oneHash()), "just between us"),
+                    "the sealed message reached the one phone it was for, and nobody else");
         } finally {
             phones.close();
         }

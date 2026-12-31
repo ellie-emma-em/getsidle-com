@@ -30,8 +30,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -60,20 +62,20 @@ public final class LocalStore {
 
     private final SharedPreferences preferences;
     private final IdentityVault vault;
-    private final LinkedHashSet<PeerProfile> profiles = new LinkedHashSet<PeerProfile>();
+    private LinkedHashSet<PeerProfile> profiles = new LinkedHashSet<PeerProfile>();
     private final LinkedHashSet<String> interests = new LinkedHashSet<String>();
     private final ArrayList<MessageRecord> messages = new ArrayList<MessageRecord>();
-    private final LinkedHashSet<String> envelopes = new LinkedHashSet<String>();
+    private final LinkedHashMap<String, String> envelopes = new LinkedHashMap<String, String>();
     private final LinkedHashSet<String> seenEnvelopeIds = new LinkedHashSet<String>();
     /** Receipts this node has to repeat, keyed by wire id, with the first time each was owed. */
-    private final LinkedHashSet<String> acknowledgements =
-            new LinkedHashSet<String>();
+    private final LinkedHashMap<String, PendingAck> acknowledgements =
+            new LinkedHashMap<String, PendingAck>();
     /** Peers this phone has accepted a private chat with: someone you have messaged, or unblocked. */
     private final LinkedHashSet<String> accepting = new LinkedHashSet<String>();
     /** Phones refused at the door. Blocking is local: the other side is never told. */
     private final LinkedHashSet<String> blockedIds = new LinkedHashSet<String>();
-    /** Room lines this phone still owes the air, by message id, with the instant to offer them. */
-    private final LinkedHashSet<String> broadcasts = new LinkedHashSet<String>();
+    /** Room lines this phone still owes the air, keyed by message id, oldest first. */
+    private final LinkedHashMap<String, Held> broadcasts = new LinkedHashMap<String, Held>();
     /** How many unsent room lines this phone keeps before the oldest is let go. */
     private static final int MAX_BROADCASTS = 96;
     /** Encoded room-line bytes; both queues use the same bounded storage budget. */
@@ -202,7 +204,7 @@ public final class LocalStore {
      * checked: a fresh sighting can blank a verified name, so a record that already has a public key
      * keeps it and only refreshes its freshness.
      */
-    public synchronized void observePeer(String id, byte[] key, Collection<String> interests,
+    public synchronized void observePeer(String id, byte[] key, Set<String> interests,
             long nowMillis, int bucket) {
         if (id == null) {
             return;
@@ -218,9 +220,41 @@ public final class LocalStore {
         if (!next.hasPublicKey()) {
             next = next.withKey(key);
         }
+        profiles.remove(previous);
         profiles.add(next.withSeen(nowMillis, next.distanceBucket(), true)
                 .withInterests(interests, nowMillis, next.distanceBucket()));
         save();
+    }
+
+    /**
+     * Replaces this peer's record, or adds it when it is new. A verified name that this phone already
+     * holds and that is newer than the incoming one wins, so a replay cannot walk a name backwards: the
+     * caller has already checked the signature, so this only records the result of that check.
+     */
+    public synchronized void upsertPeer(PeerProfile profile) {
+        if (profile == null || profile.identityHash() == null || profile.identityHash().isEmpty()) {
+            return;
+        }
+        PeerProfile previous = profile(profile.identityHash());
+        if (previous != null && previous.hasVerifiedName()
+                && previous.profileAtMillis() > 0L
+                && previous.profileAtMillis() >= profile.profileAtMillis()) {
+            profiles.remove(previous);
+            profiles.add(previous.withName(previous.username(),
+                    profile.photoDigest(), previous.profileAtMillis()));
+        } else {
+            profiles.remove(previous);
+            profiles.add(profile);
+        }
+        save();
+    }
+
+    /**
+     * Stores one peer record: a copy of {@link #upsertPeer}, kept so the test files can
+     * record a profile with a name exactly the way production does.
+     */
+    public synchronized void upsertProfile(PeerProfile profile) {
+        upsertPeer(profile);
     }
 
     /** True for a private chat this phone has accepted: you opened it by messaging that person. */
@@ -279,16 +313,21 @@ public final class LocalStore {
     public synchronized List<String> takeAcknowledgements(long nowMillis, int maximum) {
         ArrayList<String> result = new ArrayList<String>();
         ArrayList<String> expired = new ArrayList<String>();
-        for (String id : acknowledgements) {
-            if (result.size() < maximum) {
-                result.add(id);
+        for (Map.Entry<String, PendingAck> entry : acknowledgements.entrySet()) {
+            long age = nowMillis - entry.getValue().firstSeenMillis;
+            if (age > ACK_LIFETIME_MILLIS || age < 0L) {
+                expired.add(entry.getKey());
+                continue;
             }
-            if (id.endsWith("-expired")) {
-                expired.add(id);
+            if (result.size() < maximum) {
+                result.add(entry.getValue().frame);
             }
         }
         if (!expired.isEmpty()) {
-            acknowledgements.removeAll(expired);
+            for (String id : expired) {
+                acknowledgements.remove(id);
+            }
+            // Expiry is a state change too. Otherwise a restart resurrects every expired receipt.
             save();
         }
         return result;
@@ -418,10 +457,32 @@ public final class LocalStore {
      */
     public synchronized List<String> pendingBroadcasts(long nowMillis, int max) {
         ArrayList<String> frames = new ArrayList<String>();
-        for (String held : broadcasts) {
-            if (frames.size() < max) {
-                frames.add(held);
+        ArrayList<String> expired = new ArrayList<String>();
+        Iterator<Map.Entry<String, Held>> it = broadcasts.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, Held> entry = it.next();
+            Held held = entry.getValue();
+            RoomLine line;
+            try {
+                line = RoomLine.decode(held.line);
+            } catch (IllegalArgumentException malformed) {
+                expired.add(entry.getKey());
+                continue;
             }
+            if (!FloodPolicy.withinLifetime(line.createdMillis(), nowMillis)) {
+                expired.add(entry.getKey());
+                continue;
+            }
+            if (frames.size() < max && held.offerAtMillis <= nowMillis) {
+                frames.add(held.line);
+            }
+        }
+        if (!expired.isEmpty()) {
+            for (String id : expired) {
+                broadcasts.remove(id);
+            }
+            // Expiry is a state change too. Otherwise a restart resurrects every expired line.
+            save();
         }
         return frames;
     }
@@ -441,11 +502,55 @@ public final class LocalStore {
     }
 
     private boolean holdBroadcast(RoomLine line, long offerAtMillis) {
-        if (broadcasts.size() >= MAX_BROADCASTS) {
-            return false;
+        broadcasts.put(line.messageId(), new Held(line.encode(), offerAtMillis));
+        capBroadcasts();
+        return broadcasts.containsKey(line.messageId());
+    }
+
+    /**
+     * Keeps the newest lines within both the item and byte budgets, oldest first. A queue that grows
+     * without bound is a phone that slowly stops working; the oldest line goes first, whether the
+     * queue crossed its item limit or its byte limit.
+     */
+    private boolean capBroadcasts() {
+        boolean changed = false;
+        long bytes = 0L;
+        for (Held held : broadcasts.values()) {
+            bytes += encodedBytes(held.line);
         }
-        broadcasts.add(line.encode());
-        return true;
+        Iterator<Map.Entry<String, Held>> entries = broadcasts.entrySet().iterator();
+        while ((broadcasts.size() > MAX_BROADCASTS || bytes > MAX_BROADCAST_BYTES)
+                && entries.hasNext()) {
+            Map.Entry<String, Held> oldest = entries.next();
+            bytes -= encodedBytes(oldest.getValue().line);
+            entries.remove();
+            changed = true;
+        }
+        return changed;
+    }
+
+    /** A room line still owed the air, with the instant it was first offered at. */
+    private static final class Held {
+        final String line;
+        final long offerAtMillis;
+        final long expiresAtMillis;
+
+        Held(String line, long offerAtMillis) {
+            this.line = line;
+            this.offerAtMillis = offerAtMillis;
+            this.expiresAtMillis = offerAtMillis + FloodPolicy.MAX_AGE_MILLIS;
+        }
+    }
+
+    /** A receipt this phone owes a sender: a signed frame it must repeat until the message expires. */
+    private static final class PendingAck {
+        final String frame;
+        final long firstSeenMillis;
+
+        PendingAck(String frame, long firstSeenMillis) {
+            this.frame = frame;
+            this.firstSeenMillis = firstSeenMillis;
+        }
     }
 
     /** This phone's own signed profile frame, or empty when no name has been chosen. */
@@ -461,6 +566,38 @@ public final class LocalStore {
         myProfile = frame == null ? "" : frame;
         myProfileAtMillis = atMillis < 0L ? 0L : atMillis;
         save();
+    }
+
+    /**
+     * Sends one sealed peer-to-peer envelope to one person WITHOUT storing a transcript line: it seals
+     * the plaintext for the peer's key, queues the ciphertext, and returns the wire id, or null when
+     * this phone holds no key for that peer yet.
+     *
+     * <p>Unlike {@link #sendMessage}, a frame is a piece of control traffic — a signed profile, a photo
+     * request, or a photo piece — which must travel sealed and peer-to-peer (the DM model) but must
+     * never become a line in a transcript or a reminder to accept. A private chat has no transcript of
+     * its own: only the two people's words do. Sending one is not an approval here, only the message
+     * path is. The store keeps nothing of it except the queued ciphertext.
+     */
+    public synchronized String sendFrame(String peerId, String plaintext, long nowMillis) {
+        if (peerId == null || plaintext == null || plaintext.isEmpty()) {
+            return null;
+        }
+        PeerProfile profile = profile(peerId);
+        if (profile == null || !profile.hasPublicKey()) {
+            return null;
+        }
+        Envelope envelope = CryptoBox.seal(plaintext, profile.publicKey(), vault, nowMillis);
+        String id = envelope.messageIdHex();
+        if (seenEnvelopeIds.contains(id)) {
+            return null;
+        }
+        if (!enqueue(envelope, nowMillis)) {
+            return null;
+        }
+        markSeen(id);
+        save();
+        return id;
     }
 
     /**
@@ -537,12 +674,12 @@ public final class LocalStore {
                 changed = true;
             }
         }
-        String stored = envelopes.contains(wireId) ? wireId : null;
+        String stored = envelopes.get(wireId);
         if (stored != null) {
             try {
                 Envelope envelope = Envelope.fromWire(wireOf(stored));
                 if (ackerId.equals(envelope.recipientIdHex())) {
-                    envelopes.remove(stored);
+                    envelopes.remove(wireId);
                     changed = true;
                 }
             } catch (IllegalArgumentException malformed) {
@@ -579,6 +716,10 @@ public final class LocalStore {
                 // The sender is still offering an envelope this phone already has, which means the
                 // receipt it owes has not arrived yet: a receipt is worth repeating for as long as
                 // the message is worth repeating, and a lost one therefore heals itself.
+                PendingAck owed = acknowledgements.get(id);
+                acknowledgements.put(id, owed == null
+                        ? new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis)
+                        : new PendingAck(owed.frame, nowMillis));
                 capAcknowledgements();
             }
             return Received.duplicate(envelope.senderIdHex());
@@ -595,6 +736,9 @@ public final class LocalStore {
         }
         CryptoBox.Opened opened = CryptoBox.open(envelope, vault, nowMillis);
         markSeen(id);
+        // A received envelope is a receipt the sender owed us: record it now and keep repeating it
+        // until the sender confirms delivery or the message expires, whichever comes first.
+        acknowledgements.put(id, new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis));
         capAcknowledgements();
         // The sender was here in the cryptographic sense whether or not what it said is a message.
         PeerProfile previous = profile(opened.senderId());
@@ -651,7 +795,7 @@ public final class LocalStore {
                 ? previous.withSeen(nowMillis, previous.distanceBucket(), true)
                 : new PeerProfile(senderId, key, interests, nowMillis, nowMillis,
                         previous == null ? 2 : previous.distanceBucket(), true));
-        if (!replaced && !next.contains(previous)) {
+        if (!replaced && previous != null && !next.contains(previous)) {
             next.add(previous);
         }
         return next;
@@ -662,14 +806,15 @@ public final class LocalStore {
         long cutoff = nowMillis - ENVELOPE_LIFETIME_MILLIS;
         ArrayList<Offer> result = new ArrayList<Offer>();
         ArrayList<String> expired = new ArrayList<String>();
-        for (String wire : envelopes) {
+        for (Map.Entry<String, String> entry : envelopes.entrySet()) {
+            String wire = entry.getValue();
             try {
                 int ttl = ttlOf(wire);
                 Envelope envelope = Envelope.fromWire(wireOf(wire));
                 if (envelope.expiresAtMillis() < nowMillis
                         || envelope.createdAtMillis() < cutoff
                         || ttl <= 0) {
-                    expired.add(wire);
+                    expired.add(entry.getKey());
                     continue;
                 }
                 if (excludeSenderId != null
@@ -680,11 +825,13 @@ public final class LocalStore {
                     result.add(new Offer(envelope, ttl));
                 }
             } catch (IllegalArgumentException invalid) {
-                expired.add(wire);
+                expired.add(entry.getKey());
             }
         }
         if (!expired.isEmpty()) {
-            envelopes.removeAll(expired);
+            for (String id : expired) {
+                envelopes.remove(id);
+            }
             save();
         }
         return result;
@@ -730,17 +877,20 @@ public final class LocalStore {
         messages.addAll(remaining);
         accepting.remove(peerId);
         ArrayList<String> drop = new ArrayList<String>();
-        for (String wire : envelopes) {
+        for (Map.Entry<String, String> entry : envelopes.entrySet()) {
+            String wire = entry.getValue();
             try {
                 Envelope envelope = Envelope.fromWire(wireOf(wire));
                 if (peerId.equals(envelope.senderIdHex()) || peerId.equals(envelope.recipientIdHex())) {
-                    drop.add(wire);
+                    drop.add(entry.getKey());
                 }
             } catch (RuntimeException unreadable) {
                 continue;
             }
         }
-        envelopes.removeAll(drop);
+        for (String key : drop) {
+            envelopes.remove(key);
+        }
         if (changed || !drop.isEmpty()) {
             save();
         }
@@ -762,7 +912,7 @@ public final class LocalStore {
 
     private void capAcknowledgements() {
         while (acknowledgements.size() > MAX_PENDING_ACKS) {
-            Iterator<String> keys = acknowledgements.iterator();
+            Iterator<String> keys = acknowledgements.keySet().iterator();
             if (!keys.hasNext()) {
                 return;
             }
@@ -801,11 +951,30 @@ public final class LocalStore {
         if (encodedBytes(stored) > MAX_ENVELOPE_BYTES) {
             return false;
         }
-        if (envelopes.size() >= MAX_ENVELOPES) {
-            return false;
+        envelopes.put(envelope.messageIdHex(), stored);
+        capEnvelopes();
+        return envelopes.containsKey(envelope.messageIdHex());
+    }
+
+    /**
+     * Evicts oldest first, whether the queue crossed its item limit or its byte limit. The wire is
+     * what the sender signed and the hop count travels beside it, so the queue is keyed by message id.
+     */
+    private boolean capEnvelopes() {
+        boolean changed = false;
+        long bytes = 0L;
+        for (String stored : envelopes.values()) {
+            bytes += encodedBytes(stored);
         }
-        envelopes.add(stored);
-        return true;
+        Iterator<Map.Entry<String, String>> entries = envelopes.entrySet().iterator();
+        while ((envelopes.size() > MAX_ENVELOPES || bytes > MAX_ENVELOPE_BYTES)
+                && entries.hasNext()) {
+            Map.Entry<String, String> oldest = entries.next();
+            bytes -= encodedBytes(oldest.getValue());
+            entries.remove();
+            changed = true;
+        }
+        return changed;
     }
 
     private static int encodedBytes(String value) {
@@ -863,7 +1032,7 @@ public final class LocalStore {
                     String queued = envelopeArray.getString(i);
                     try {
                         Envelope envelope = Envelope.fromWire(wireOf(queued));
-                        envelopes.add(queued);
+                        envelopes.put(envelope.messageIdHex(), queued);
                     } catch (IllegalArgumentException ignored) {
                         // Drop a corrupt cached envelope rather than failing the whole store.
                     }
@@ -879,7 +1048,9 @@ public final class LocalStore {
             if (broadcastArray != null) {
                 for (int i = 0; i < broadcastArray.length(); i++) {
                     try {
-                        broadcasts.add(broadcastArray.getString(i));
+                        JSONObject item = broadcastArray.getJSONObject(i);
+                        broadcasts.put(item.getString("line"),
+                                new Held(item.getString("line"), item.optLong("at", 0L)));
                     } catch (IllegalArgumentException ignored) {
                         // A line that no longer parses is a line that could never have been read.
                     }
@@ -975,15 +1146,16 @@ public final class LocalStore {
         root.put("messages", messageArray);
 
         JSONArray envelopeArray = new JSONArray();
-        for (String wire : envelopes) {
-            envelopeArray.put(wire);
+        for (String stored : envelopes.values()) {
+            envelopeArray.put(stored);
         }
         root.put("envelopes", envelopeArray);
 
         JSONArray broadcastArray = new JSONArray();
-        for (String held : broadcasts) {
+        for (Held held : broadcasts.values()) {
             JSONObject item = new JSONObject();
-            item.put("line", held);
+            item.put("line", held.line);
+            item.put("at", held.offerAtMillis);
             broadcastArray.put(item);
         }
         root.put("broadcasts", broadcastArray);

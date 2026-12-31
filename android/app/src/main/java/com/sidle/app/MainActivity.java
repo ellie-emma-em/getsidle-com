@@ -32,11 +32,8 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.sidle.protocol.core.AffinityGroup;
 import com.sidle.protocol.core.MessageRecord;
 import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.RoomDirectory;
-import com.sidle.protocol.core.RoomRecord;
 import com.sidle.protocol.core.UiText;
 
 import java.io.ByteArrayOutputStream;
@@ -281,27 +278,11 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                 UiKit.color(this, R.color.fn_accent), false);
         selectionBar.addView(selectionSummary);
         LinearLayout selectionTop = UiKit.row(this);
-        Button selectionRoom = UiKit.button(this, getString(R.string.selection_room), true);
-        selectionRoom.setOnClickListener(view -> createRoomFromSelection());
-        selectionTop.addView(selectionRoom);
-        Button selectionPrivate = UiKit.button(this, getString(R.string.selection_private_chat),
-                false);
-        selectionPrivate.setOnClickListener(view -> createPrivateChatFromSelection());
-        LinearLayout.LayoutParams selectionPrivateParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        selectionPrivateParams.leftMargin = UiKit.dp(this, 6);
-        selectionTop.addView(selectionPrivate, selectionPrivateParams);
-        Button selectionGroup = UiKit.button(this, getString(R.string.selection_group), false);
-        selectionGroup.setOnClickListener(view -> saveSelectionAsGroup());
-        LinearLayout.LayoutParams selectionGroupParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        selectionGroupParams.leftMargin = UiKit.dp(this, 6);
-        selectionTop.addView(selectionGroup, selectionGroupParams);
+        Button selectionStart = UiKit.button(this, getString(R.string.selection_start_chat), true);
+        selectionStart.setOnClickListener(view -> startChatFromSelection());
+        selectionTop.addView(selectionStart);
         selectionBar.addView(selectionTop);
         LinearLayout selectionBottom = UiKit.row(this);
-        Button selectionInvite = UiKit.button(this, getString(R.string.selection_invite), false);
-        selectionInvite.setOnClickListener(view -> inviteSelectionToRoom());
-        selectionBottom.addView(selectionInvite);
         Button selectionCancel = UiKit.button(this, getString(R.string.cancel), false);
         selectionCancel.setOnClickListener(view -> {
             selectedNearby.clear();
@@ -322,14 +303,8 @@ public final class MainActivity extends android.app.Activity implements MeshCont
 
         LinearLayout conversationsCard = UiKit.card(this);
         conversationsCard.addView(UiKit.heading(this, "Conversations"));
-        Button newRoom = UiKit.button(this, getString(R.string.new_room), false);
-        newRoom.setOnClickListener(view -> promptNewRoom());
-        LinearLayout.LayoutParams newRoomParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        newRoomParams.topMargin = UiKit.dp(this, 4);
-        conversationsCard.addView(newRoom, newRoomParams);
         // The two things a conversation can be, said once, where both of them start.
-        conversationsCard.addView(UiKit.text(this, getString(R.string.rooms_note), 12f,
+        conversationsCard.addView(UiKit.text(this, getString(R.string.conversations_note), 12f,
                 UiKit.color(this, R.color.fn_muted), false));
 
         conversationsContainer = new LinearLayout(this);
@@ -812,8 +787,6 @@ public final class MainActivity extends android.app.Activity implements MeshCont
     private void renderConversations() {
         conversationsContainer.removeAllViews();
         addOpenRoomRow();
-        addAvailableRoomRows();
-        addRoomRows();
         List<PeerProfile> profiles = controller.knownProfiles();
         boolean any = false;
         for (PeerProfile profile : profiles) {
@@ -849,91 +822,6 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                     14f, UiKit.color(this, R.color.fn_muted), false));
         }
         addBlockedRows();
-        addGroupRows();
-    }
-
-    // ---- groups: a local shortlist, never announced ----
-
-    /**
-     * Lists the groups this phone keeps.
-     *
-     * <p>A group is a local list of identity hashes with a name on it. It is not a room, not a broadcast
-     * and not something other phones can see; it exists so that inviting the same six people is one tap.
-     * The row says how many people are in it because that count is the whole promise of the feature.
-     */
-    private void addGroupRows() {
-        List<AffinityGroup> groups = controller.affinityGroups();
-        if (groups.isEmpty()) {
-            return;
-        }
-        conversationsContainer.addView(UiKit.text(this, getString(R.string.groups_heading), 13f,
-                UiKit.color(this, R.color.fn_text), true));
-        for (final AffinityGroup group : groups) {
-            LinearLayout row = UiKit.row(this);
-            row.setPadding(0, UiKit.dp(this, 4), 0, UiKit.dp(this, 4));
-            LinearLayout labels = new LinearLayout(this);
-            labels.setOrientation(LinearLayout.VERTICAL);
-            labels.addView(UiKit.text(this, group.name(), 14f,
-                    UiKit.color(this, R.color.fn_text), true));
-            labels.addView(UiKit.text(this,
-                    getResources().getQuantityString(R.plurals.group_people, group.size(),
-                            group.size()),
-                    11f, UiKit.color(this, R.color.fn_muted), false));
-            row.addView(labels, UiKit.weighted());
-            Button invite = UiKit.button(this, getString(R.string.group_invite), false);
-            invite.setOnClickListener(view -> pickRoomForGroup(group));
-            row.addView(invite);
-            Button remove = UiKit.button(this, getString(R.string.group_remove), false);
-            remove.setOnClickListener(view -> confirmRemoveGroup(group));
-            LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            removeParams.leftMargin = UiKit.dp(this, 6);
-            row.addView(remove, removeParams);
-            conversationsContainer.addView(row);
-        }
-    }
-
-    /** Asks which room, then invites the group to it in one action. */
-    private void pickRoomForGroup(final AffinityGroup group) {
-        String self = SidleApp.get(this).vault().identityHash();
-        final ArrayList<String> ids = new ArrayList<String>();
-        ArrayList<String> titles = new ArrayList<String>();
-        for (RoomRecord room : controller.rooms()) {
-            if (room.isMember(self)) {
-                ids.add(room.id());
-                titles.add(room.title());
-            }
-        }
-        if (ids.isEmpty()) {
-            Toast.makeText(this, getString(R.string.group_no_room), Toast.LENGTH_LONG).show();
-            return;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.group_pick_room, group.name()))
-                .setItems(titles.toArray(new String[0]), (dialog, which) -> {
-                    try {
-                        int sent = controller.inviteGroupToRoom(ids.get(which), group.id());
-                        Toast.makeText(this, getString(R.string.group_invited, sent),
-                                Toast.LENGTH_LONG).show();
-                    } catch (RuntimeException failure) {
-                        Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                    }
-                    updateState();
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
-    private void confirmRemoveGroup(final AffinityGroup group) {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.group_remove_title)
-                .setMessage(getString(R.string.group_remove_note, group.name()))
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.group_remove, (dialog, which) -> {
-                    controller.removeAffinityGroup(group.id());
-                    updateState();
-                })
-                .show();
     }
 
     // ---- selecting people ----
@@ -958,169 +846,15 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                 selectedNearby.size(), selectedNearby.size()));
     }
 
-    /**
-     * A room somebody else announced, with a way in.
-     *
-     * <p>The list is what this phone heard recently, not a subscription: a room whose members have all
-     * gone quiet drops off after a quarter of an hour, and the same room announced by five people is
-     * one line with the newest name.
-     */
-    private void addAvailableRoomRows() {
-        List<RoomDirectory.Entry> offered = controller.availableRooms();
-        if (offered.isEmpty()) {
-            return;
-        }
-        conversationsContainer.addView(UiKit.text(this, getString(R.string.rooms_in_range), 13f,
-                UiKit.color(this, R.color.fn_text), true));
-        conversationsContainer.addView(UiKit.text(this,
-                getString(R.string.rooms_in_range_note), 12f,
-                UiKit.color(this, R.color.fn_muted), false));
-        for (final RoomDirectory.Entry entry : offered) {
-            LinearLayout row = UiKit.row(this);
-            row.setPadding(0, UiKit.dp(this, 4), 0, UiKit.dp(this, 4));
-            LinearLayout labels = new LinearLayout(this);
-            labels.setOrientation(LinearLayout.VERTICAL);
-            labels.addView(UiKit.text(this, entry.name(), 15f,
-                    UiKit.color(this, R.color.fn_text), true));
-            labels.addView(UiKit.text(this, getString(R.string.room_announced_by,
-                    controller.displayName(entry.fromId()), UiKit.clock(entry.seenAtMillis())),
-                    12f, UiKit.color(this, R.color.fn_muted), false));
-            row.addView(labels, UiKit.weighted());
-            Button join = UiKit.button(this, getString(R.string.join), false);
-            join.setOnClickListener(view -> {
-                try {
-                    controller.joinRoom(entry.id(), entry.name(), entry.fromId());
-                    openRoom(entry.id());
-                } catch (RuntimeException failure) {
-                    Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                }
-            });
-            row.addView(join);
-            conversationsContainer.addView(row);
-        }
-    }
-
-    /** A private chat: two people, an invitation, an answer, a key. Exactly one person is selected. */
-    private void createPrivateChatFromSelection() {
+    /** Names a person into a private chat: two phones, a key exchange started from one tap. */
+    private void startChatFromSelection() {
         if (selectedNearby.size() != 1) {
             Toast.makeText(this, R.string.selection_private_one, Toast.LENGTH_SHORT).show();
             return;
         }
         final String peerId = selectedNearby.iterator().next();
-        try {
-            String roomId = controller.createPrivateChat(controller.displayName(peerId), peerId);
-            setSelectingNearby(false);
-            Toast.makeText(this, getString(R.string.selection_private_sent), Toast.LENGTH_LONG)
-                    .show();
-            openRoom(roomId);
-        } catch (RuntimeException failure) {
-            Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void createRoomFromSelection() {
-        if (selectedNearby.isEmpty()) {
-            Toast.makeText(this, R.string.selection_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        EditText name = new EditText(this);
-        name.setHint(R.string.room_name_hint);
-        name.setSingleLine(true);
-        name.setTextSize(15f);
-        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.selection_room_title)
-                .setView(name)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.create, (dialog, which) -> {
-                    try {
-                        String roomId = controller.createRoom(name.getText().toString().trim());
-                        int sent = inviteAll(roomId);
-                        setSelectingNearby(false);
-                        Toast.makeText(this, getString(R.string.selection_room_created, sent),
-                                Toast.LENGTH_LONG).show();
-                        openRoom(roomId);
-                    } catch (RuntimeException failure) {
-                        Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                    }
-                })
-                .show();
-    }
-
-    /** Invites everybody ticked to a room that already exists. */
-    private void inviteSelectionToRoom() {
-        if (selectedNearby.isEmpty()) {
-            Toast.makeText(this, R.string.selection_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String self = SidleApp.get(this).vault().identityHash();
-        final ArrayList<String> ids = new ArrayList<String>();
-        ArrayList<String> titles = new ArrayList<String>();
-        for (RoomRecord room : controller.rooms()) {
-            if (room.isMember(self)) {
-                ids.add(room.id());
-                titles.add(room.title());
-            }
-        }
-        if (ids.isEmpty()) {
-            Toast.makeText(this, getString(R.string.group_no_room), Toast.LENGTH_LONG).show();
-            return;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.selection_invite_title)
-                .setItems(titles.toArray(new String[0]), (dialog, which) -> {
-                    try {
-                        int sent = inviteAll(ids.get(which));
-                        setSelectingNearby(false);
-                        Toast.makeText(this, getString(R.string.selection_invited, sent),
-                                Toast.LENGTH_LONG).show();
-                    } catch (RuntimeException failure) {
-                        Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
-    /** Invites every ticked phone, counting the ones that could be invited. */
-    private int inviteAll(String roomId) {
-        int sent = 0;
-        for (String peer : new ArrayList<String>(selectedNearby)) {
-            try {
-                controller.inviteToRoom(roomId, peer);
-                sent++;
-            } catch (RuntimeException refused) {
-                Log.w(TAG, "Could not invite a selected phone", refused);
-            }
-        }
-        return sent;
-    }
-
-    /** Names a group and saves the ticks under it. Local only: nothing is sent by saving. */
-    private void saveSelectionAsGroup() {
-        if (selectedNearby.isEmpty()) {
-            Toast.makeText(this, R.string.selection_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        EditText name = new EditText(this);
-        name.setHint(R.string.group_name_hint);
-        name.setSingleLine(true);
-        name.setTextSize(15f);
-        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.selection_group_title)
-                .setView(name)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.selection_group_save, (dialog, which) -> {
-                    try {
-                        controller.createAffinityGroup(name.getText().toString().trim(),
-                                new ArrayList<String>(selectedNearby));
-                        setSelectingNearby(false);
-                    } catch (RuntimeException failure) {
-                        Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                    }
-                })
-                .show();
+        setSelectingNearby(false);
+        openChat(peerId);
     }
 
     /**
@@ -1601,131 +1335,6 @@ public final class MainActivity extends android.app.Activity implements MeshCont
      * storage, and the transcript is still there if it is opened by name, but a row that cannot be
      * spoken in is a row that only looks like a room.
      */
-    private void addRoomRows() {
-        String self = SidleApp.get(this).vault().identityHash();
-        for (RoomRecord room : controller.rooms()) {
-            if (room.awaitingAnswer(self)) {
-                addInvitationRow(room);
-            } else if (room.isMember(self)) {
-                addRoomRow(room);
-            }
-        }
-    }
-
-    private void addInvitationRow(RoomRecord room) {
-        LinearLayout row = UiKit.row(this);
-        row.setPadding(0, UiKit.dp(this, 8), 0, UiKit.dp(this, 8));
-        LinearLayout labels = new LinearLayout(this);
-        labels.setOrientation(LinearLayout.VERTICAL);
-        labels.addView(UiKit.text(this, room.title(), 15f,
-                UiKit.color(this, R.color.fn_text), true));
-        labels.addView(UiKit.text(this,
-                getString(R.string.invitation_from, controller.displayName(room.invitedBy())),
-                12f, UiKit.color(this, R.color.fn_accent), false));
-        row.addView(labels, UiKit.weighted());
-
-        Button accept = UiKit.button(this, getString(R.string.accept), true);
-        accept.setOnClickListener(view -> {
-            try {
-                controller.acceptInvite(room.id());
-                openRoom(room.id());
-            } catch (RuntimeException failure) {
-                Toast.makeText(this, failure.getMessage(), Toast.LENGTH_SHORT).show();
-            }
-        });
-        Button decline = UiKit.button(this, getString(R.string.decline), false);
-        decline.setOnClickListener(view -> {
-            try {
-                controller.declineInvite(room.id());
-            } catch (RuntimeException failure) {
-                Toast.makeText(this, failure.getMessage(), Toast.LENGTH_SHORT).show();
-            }
-            renderConversations();
-        });
-        LinearLayout.LayoutParams declineParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        declineParams.leftMargin = UiKit.dp(this, 6);
-        row.addView(accept);
-        row.addView(decline, declineParams);
-        conversationsContainer.addView(row);
-    }
-
-    private void addRoomRow(RoomRecord room) {
-        MessageRecord latest = SidleApp.get(this).store().latestInRoom(room.id());
-        LinearLayout row = UiKit.row(this);
-        row.setPadding(0, UiKit.dp(this, 8), 0, UiKit.dp(this, 8));
-        LinearLayout labels = new LinearLayout(this);
-        labels.setOrientation(LinearLayout.VERTICAL);
-        labels.addView(UiKit.text(this, room.title(), 15f,
-                UiKit.color(this, R.color.fn_text), true));
-        String preview;
-        if (latest == null) {
-            preview = getString(R.string.no_messages_yet);
-        } else if (latest.system()) {
-            preview = latest.text();
-        } else {
-            preview = (latest.incoming()
-                    ? controller.displayName(latest.peerId()) + ": " : "You: ") + latest.text();
-        }
-        if (preview.length() > 64) {
-            preview = preview.substring(0, 61) + "...";
-        }
-        labels.addView(UiKit.text(this, preview, 12f,
-                UiKit.color(this, R.color.fn_muted), false));
-        int joined = room.joinedIds().size();
-        labels.addView(UiKit.text(this,
-                getResources().getQuantityString(R.plurals.room_members, joined, joined),
-                11f, UiKit.color(this, R.color.fn_accent), false));
-        // An invitation that was never answered is worth saying out loud: silence is not a no.
-        String waiting = waitingNote(room);
-        if (waiting != null) {
-            labels.addView(UiKit.text(this, waiting, 11f,
-                    UiKit.color(this, R.color.fn_warning), false));
-        }
-        row.addView(labels, UiKit.weighted());
-        Button open = UiKit.button(this, getString(R.string.open), false);
-        open.setOnClickListener(view -> openRoom(room.id()));
-        row.addView(open);
-        conversationsContainer.addView(row);
-    }
-
-    /**
-     * What to say about invitations this phone sent and nobody answered. Once the ledger's window
-     * has passed the row says so, because an invitation that quietly vanished looks like a bug.
-     */
-    private String waitingNote(RoomRecord room) {
-        String note = null;
-        for (String id : room.invitedIds()) {
-            if (controller.inviteExpired(room.id(), id)) {
-                return getString(R.string.invite_lost);
-            }
-            note = getString(R.string.invite_still_waiting);
-        }
-        return note;
-    }
-
-    /** Names a new room, then opens it. A room with one member is still worth naming. */
-    private void promptNewRoom() {
-        EditText name = new EditText(this);
-        name.setHint(R.string.room_name_hint);
-        name.setSingleLine(true);
-        name.setTextSize(15f);
-        name.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.new_room_title)
-                .setView(name)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.create, (dialog, which) -> {
-                    try {
-                        openRoom(controller.createRoom(name.getText().toString().trim()));
-                    } catch (RuntimeException failure) {
-                        Toast.makeText(this, failure.getMessage(), Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .show();
-    }
-
     private void renderInterests() {
         interestContainer.removeAllViews();
         Set<String> interests = controller.localInterests();
