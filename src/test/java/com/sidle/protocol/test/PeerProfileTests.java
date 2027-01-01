@@ -40,8 +40,6 @@ public final class PeerProfileTests {
         rssiBecomesOneOfFourBuckets();
         aRadioBucketIsClampedRatherThanTrusted();
         aFreshMeasurementReadsNearestUntilSomethingArrives();
-        aNameIsShownBecauseItWasChecked();
-        aNameSurvivesSightingsNewInterestsAndTheOldValue();
     }
 
     private static void aShortIdIsTheFirstEightCharacters() {
@@ -169,46 +167,6 @@ public final class PeerProfileTests {
                 assertEquals(Integer.valueOf(2), fresh.bucketedDistanceMeters());
             }
         });
-    }
-
-    private static void aNameIsShownBecauseItWasChecked() {
-        test("a name reaches a profile only after the signature behind it was checked", new Harness.CheckedRunnable() {
-            public void run() {
-                PeerProfile bare = profile();
-                assertFalse(bare.hasVerifiedName(), "a peer that has said nothing has no name");
-                assertEquals("", bare.username());
-                PeerProfile checked = bare.withName("Ruth", "sha256-of-a-portrait", 6_000L);
-                assertTrue(checked.hasVerifiedName(), "a checked name is what a screen shows");
-                assertEquals("sha256-of-a-portrait", checked.photoDigest());
-                assertEquals(Long.valueOf(6_000L), Long.valueOf(checked.profileAtMillis()));
-                assertEquals(bare.identityHash(), checked.identityHash(),
-                        "recording a name changes nothing about who the peer is");
-                assertFalse(bare.withName("", "", 6_000L).hasVerifiedName(),
-                        "an empty name is not a name even when a signature covers it");
-            }
-        });
-    }
-
-    private static void aNameSurvivesSightingsNewInterestsAndTheOldValue() {
-        test("a name survives a later sighting and new interests, and the value it came from is untouched",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        PeerProfile named = profile().withName("Ruth", "", 6_000L);
-                        PeerProfile seen = named.withSeen(9_000L, 1, true);
-                        assertEquals("Ruth", seen.username());
-                        assertTrue(seen.hasVerifiedName());
-                        assertEquals(Long.valueOf(6_000L), Long.valueOf(seen.profileAtMillis()));
-                        PeerProfile talking = named.withInterests(
-                                new LinkedHashSet<String>(Arrays.asList("cycling")), 9_000L, 2);
-                        assertEquals("Ruth", talking.username());
-                        assertTrue(talking.hasVerifiedName());
-                        assertEquals(named.interests(), named.interests(), "the interests did not move");
-                        assertFalse(profile().hasVerifiedName(),
-                                "the profile the name was added to still has no name");
-                        assertTrue(Arrays.equals(named.publicKey(), seen.publicKey()),
-                                "and the key the name was checked against still travels with it");
-                    }
-                });
     }
 
     private static PeerProfile profile() {

@@ -1,8 +1,6 @@
 package com.sidle.app;
 
 import android.app.AlertDialog;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -14,29 +12,19 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.sidle.protocol.core.GroupChat;
 import com.sidle.protocol.core.MessageRecord;
 import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.RoomRecord;
-import com.sidle.protocol.core.RoomRoster;
 import com.sidle.protocol.core.UiText;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 /**
- * One transcript for a direct conversation, Nearby, or a named room.
- *
- * <p>Direct messages are sealed and have a recipient receipt. Room messages are signed, unsealed
- * broadcasts. Room screens add membership and range information; Nearby also writes local presence
- * markers into the transcript.
+ * One transcript, in two shapes: the open room where everyone in range reads and signs, and a
+ * direct conversation with one phone, sealed and with a receipt. A room is a broadcast with no
+ * membership; a direct chat is encrypted from the first line onwards.
  */
 public final class ChatActivity extends android.app.Activity implements MeshController.Listener {
 
-    /** How often the open roster redraws its in-range marks. A second is fast enough to look alive and slow
-     *  enough that it costs nothing: the marks come from what the mesh has already heard, not from a scan. */
-    private static final long ROSTER_REFRESH_MILLIS = 1_000L;
     public static final String EXTRA_PEER_ID = "com.sidle.app.extra.PEER_ID";
     public static final String EXTRA_ROOM_ID = "com.sidle.app.extra.ROOM_ID";
 
@@ -47,7 +35,6 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
     private TextView titleView;
     private TextView subtitleView;
     private TextView guardView;
-    private View joinAgainView;
     private LinearLayout messagesContainer;
     private ScrollView scrollView;
     private EditText input;
@@ -71,7 +58,8 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
                 return;
             }
             roomId = requestedRoom;
-            if (!openRoomMode() && controller.room(roomId) == null) {
+            // The only room this phone can open is the open room, so a room that is not it is unknown.
+            if (!roomId.equals(controller.openRoomId())) {
                 Toast.makeText(this, R.string.unknown_room, Toast.LENGTH_SHORT).show();
                 finish();
                 return;
@@ -110,23 +98,9 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         super.onDestroy();
     }
 
-    /** True when the screen is a room rather than one person. */
-    private boolean roomMode() {
-        return roomId != null;
-    }
-
-    /** True for the protocol's open room: everyone in range, no membership, no rename, no leave. */
+    /** True when the screen is the open room rather than one person. */
     private boolean openRoomMode() {
-        return roomMode() && roomId.equals(controller.openRoomId());
-    }
-
-    /** The private room on screen, or null for the open room and for a direct conversation. */
-    private RoomRecord privateRoom() {
-        return roomMode() && !openRoomMode() ? controller.room(roomId) : null;
-    }
-
-    private String selfId() {
-        return SidleApp.get(this).vault().identityHash();
+        return roomId != null && roomId.equals(controller.openRoomId());
     }
 
     private View buildUi() {
@@ -148,22 +122,19 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
 
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        RoomRecord room = privateRoom();
-        titleView = UiKit.text(this, room != null ? room.title()
-                        : roomMode() ? getString(R.string.nearby_title)
-                        : controller.displayName(peerId),
-                17f, UiKit.color(this, R.color.fn_text), true);
-        if (room != null) {
-            // The title is the way into who is in the room, and out of it.
-            titleView.setOnClickListener(view -> showMembers());
-        } else if (!roomMode()) {
+        String title = openRoomMode()
+                ? getString(R.string.nearby_title)
+                : controller.displayName(peerId);
+        titleView = UiKit.text(this, title, 17f,
+                UiKit.color(this, R.color.fn_text), true);
+        if (!openRoomMode()) {
             // In a direct conversation the title is the way to the one setting that concerns
             // exactly this phone and nobody else: whether it is heard at all.
             titleView.setOnClickListener(view -> showPeerActions());
         }
         titles.addView(titleView);
         subtitleView = UiKit.liveSub(this,
-                roomMode() ? "" : getString(R.string.dm_subtitle_ready));
+                openRoomMode() ? "" : getString(R.string.dm_subtitle_ready));
         titles.addView(subtitleView);
         header.addView(titles, UiKit.weighted());
 
@@ -179,27 +150,6 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
                 UiKit.dp(this, 16), 0);
         guardView.setVisibility(View.GONE);
         root.addView(guardView);
-        // A room this phone left is still in its list, so it is never offered again in range: walking
-        // back in happens here, in one tap, and needs nobody's permission -- the same rule as joining.
-        joinAgainView = UiKit.button(this, getString(R.string.rejoin_room), true);
-        joinAgainView.setVisibility(View.GONE);
-        LinearLayout.LayoutParams joinAgainParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        joinAgainParams.leftMargin = UiKit.dp(this, 16);
-        joinAgainParams.topMargin = UiKit.dp(this, 8);
-        joinAgainView.setOnClickListener(view -> {
-            RoomRecord again = privateRoom();
-            if (again == null) {
-                return;
-            }
-            try {
-                controller.joinRoom(again.id(), again.title(), null);
-                render();
-            } catch (IllegalStateException refused) {
-                Toast.makeText(this, refused.getMessage(), Toast.LENGTH_LONG).show();
-            }
-        });
-        root.addView(joinAgainView, joinAgainParams);
 
         scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
@@ -224,10 +174,8 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         composer.setPadding(UiKit.dp(this, 14), UiKit.dp(this, 3),
                 UiKit.dp(this, 5), UiKit.dp(this, 3));
         input = new EditText(this);
-        input.setHint(roomMode()
-                ? (privateRoom() != null
-                        ? getString(R.string.room_input_hint)
-                        : getString(R.string.open_room_input_hint))
+        input.setHint(openRoomMode()
+                ? getString(R.string.open_room_input_hint)
                 : getString(R.string.dm_input_hint));
         input.setSingleLine(false);
         input.setMaxLines(4);
@@ -262,40 +210,18 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
             return;
         }
         boolean driving = controller.isDriving();
-        RoomRecord room = privateRoom();
         String guard = null;
-        if (roomMode() && room == null) {
+        if (openRoomMode()) {
             int others = controller.othersInRange();
             setSubtitle(getString(R.string.open_room_subtitle,
                     NearbyCopy.othersNearby(this, others)));
-            canSend = others > 0;
-            if (!canSend) {
-                guard = getString(R.string.guard_open_empty);
-            } else if (!controller.isOnline()) {
+            canSend = others > 0 && !driving;
+            if (!canSend && !controller.isOnline()) {
                 guard = getString(R.string.guard_offline);
-            }
-        } else if (room != null) {
-            int joined = room.joinedIds().size();
-            String members = getResources().getQuantityString(R.plurals.room_members,
-                    joined, joined);
-            // "3 members" and "2 people · encrypted" are different promises. The count does not
-            // decide which: the kind of conversation does. A private chat is encrypted from the
-            // first line onwards, and an invitation nobody has answered says what is true: waiting.
-            setSubtitle(room.chat().isDirect()
-                    ? getString(room.chat().joinedCount() < GroupChat.PRIVATE_CHAT_SIZE
-                            ? R.string.dm_pending_suffix : R.string.dm_sealed_suffix, members)
-                    : members);
-            // Who is in range is not a condition for speaking: a line is signed, offered once, and
-            // carried by whoever hears it, so it waits in the queue rather than being refused.
-            canSend = room.isMember(selfId());
-            if (!room.isMember(selfId())) {
-                guard = getString(R.string.guard_not_member);
-            } else if (!controller.isOnline()) {
-                guard = getString(R.string.guard_offline_queued);
             }
         } else {
             PeerProfile profile = controller.profile(peerId);
-            canSend = profile != null && profile.hasPublicKey();
+            canSend = profile != null && profile.hasPublicKey() && !driving;
             setSubtitle(canSend
                     ? getString(R.string.dm_subtitle_ready)
                     : getString(R.string.dm_subtitle_nokey));
@@ -304,8 +230,6 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
                 canSend = false;
             } else if (!canSend) {
                 guard = getString(R.string.guard_move_close);
-            } else if (!controller.isOnline()) {
-                guard = getString(R.string.guard_offline_queued);
             }
         }
         if (driving) {
@@ -313,30 +237,24 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
             guard = getString(R.string.guard_driving);
             canSend = false;
         }
-        RoomRecord shown = privateRoom();
-        joinAgainView.setVisibility(shown != null && shown.chat().isRoom()
-                && !shown.isMember(selfId()) ? View.VISIBLE : View.GONE);
         if (guard == null) {
             guardView.setVisibility(View.GONE);
         } else {
             guardView.setText(guard);
             guardView.setVisibility(View.VISIBLE);
         }
-        boolean sendable = canSend && !driving;
+        boolean sendable = canSend;
         input.setEnabled(sendable);
         sendButton.setEnabled(sendable);
         // The disc keeps its shape when it cannot be pressed; only its weight changes.
         sendButton.setAlpha(sendable ? 1f : 0.4f);
 
         messagesContainer.removeAllViews();
-        List<MessageRecord> messages = roomMode()
-                ? controller.roomMessages(roomId) : controller.messagesWith(peerId);
+        List<MessageRecord> messages = openRoomMode()
+                ? controller.roomMessages() : controller.messagesWith(peerId);
         if (messages.isEmpty()) {
-            RoomRecord onScreen = privateRoom();
-            String text = roomMode()
-                    ? getString(openRoomMode() ? R.string.empty_room
-                            : onScreen != null && onScreen.chat().isDirect()
-                                    ? R.string.empty_private_chat : R.string.empty_private_room)
+            String text = openRoomMode()
+                    ? getString(R.string.empty_room)
                     : getString(R.string.empty_conversation);
             TextView empty = UiKit.text(this, text, 14f,
                     UiKit.color(this, R.color.fn_muted), false);
@@ -354,10 +272,7 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
                 continue;
             }
             boolean outgoing = !message.incoming();
-            // Who said it is worth a line only where the room has more than one voice in it: in a
-            // direct conversation the two sides of the screen already say who is who.
-            String who = !outgoing && roomMode() ? controller.displayName(message.peerId()) : null;
-            messagesContainer.addView(UiKit.bubbleView(this, message.text(), outgoing, who,
+            messagesContainer.addView(UiKit.bubbleView(this, message.text(), outgoing, null,
                     metaLabel(message), maxWidth, null));
         }
         UiKit.scrollToEnd(scrollView);
@@ -373,275 +288,14 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         return UiKit.marker(this, UiKit.clock(message.createdAtMillis()), message.text());
     }
 
-    /**
-     * The line under the words: the clock, and for a message this phone sent, what became of it.
-     * A message that arrived carries the clock alone, because a receipt is something the sender
-     * waits for and the receiver is not owed.
-     */
+    /** The line under the words: just the clock, since a message's journey is no longer tagged. */
     private String metaLabel(MessageRecord message) {
-        String clock = UiKit.clock(message.createdAtMillis());
-        if (message.incoming()) {
-            return clock;
-        }
-        String word = UiText.deliveryWord(message.state());
-        if (!roomMode() && MessageRecord.STATE_DELIVERED.equals(message.state())) {
-            // Who confirmed is part of the receipt, not a guess: a private chat's receipt only
-            // counts when it is signed by the phone the message was addressed to, so the name
-            // beside "delivered" is the name of the phone that answered.
-            return word + " \u00b7 " + controller.displayName(peerId) + " \u00b7 " + clock;
-        }
-        return word + " \u00b7 " + clock;
+        return UiKit.clock(message.createdAtMillis());
     }
 
     /**
-     * Shows membership, live range marks, and the actions available to this phone. Depending on the
-     * room, those actions rename it, invite somebody, end a direct chat, hide an author locally, or leave.
+     * Blocking or unblocking the one phone this conversation is with.
      */
-    private void showMembers() {
-        final RoomRecord room = privateRoom();
-        if (room == null) {
-            return;
-        }
-        String self = selfId();
-
-        // The roster is redrawn while the sheet is open, because the in-range marks are a live observation:
-        // somebody steps out of range and the row should say so without the sheet being closed and reopened.
-        final LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(UiKit.dp(this, 20), UiKit.dp(this, 12), UiKit.dp(this, 20), 0);
-        paintRoster(column, room, self);
-        ScrollView scroller = new ScrollView(this);
-        scroller.addView(column);
-
-        final Handler handler = new Handler(Looper.getMainLooper());
-        final Runnable tick = new Runnable() {
-            @Override
-            public void run() {
-                paintRoster(column, room, selfId());
-                handler.postDelayed(this, ROSTER_REFRESH_MILLIS);
-            }
-        };
-        handler.postDelayed(tick, ROSTER_REFRESH_MILLIS);
-
-        final boolean member = room.isMember(self);
-        ArrayList<String> actions = new ArrayList<String>();
-        if (member) {
-            actions.add(getString(R.string.rename_room));
-            // A private chat has one other seat, so there is nothing to offer once it is taken. A room
-            // has no seats at all: welcoming somebody is always available, and it grants nothing.
-            boolean full = room.chat().isDirect()
-                    && room.joinedIds().size() + room.invitedIds().size()
-                            >= GroupChat.PRIVATE_CHAT_SIZE;
-            if (!full) {
-                actions.add(getString(R.string.invite_someone));
-            }
-            if (room.chat().isDirect() && room.joinedIds().size() > 1) {
-                // Removing somebody is a private-chat act: it ends the chat for both people. A room
-                // has nobody to remove, and anybody can walk back in, so blocking is the honest answer.
-                actions.add(getString(R.string.remove_member));
-            }
-            if (hiddableCount(room) > 0) {
-                actions.add(getString(R.string.hide_member));
-            }
-            if (!controller.hiddenIn(room.id()).isEmpty()) {
-                actions.add(getString(R.string.show_member));
-            }
-            actions.add(getString(R.string.leave_room));
-        }
-        AlertDialog.Builder sheet = new AlertDialog.Builder(this)
-                .setTitle(room.title())
-                .setView(scroller)
-                .setOnDismissListener(dialog -> handler.removeCallbacks(tick))
-                .setPositiveButton(R.string.close, null);
-        if (actions.isEmpty()) {
-            sheet.show();
-            return;
-        }
-        sheet.setItems(actions.toArray(new String[0]), (dialog, which) -> {
-            String action = actions.get(which);
-            if (action.equals(getString(R.string.rename_room))) {
-                promptRename(room);
-            } else if (action.equals(getString(R.string.invite_someone))) {
-                promptInvite(room);
-            } else if (action.equals(getString(R.string.remove_member))) {
-                promptRemove(room);
-            } else if (action.equals(getString(R.string.hide_member))) {
-                promptHide(room);
-            } else if (action.equals(getString(R.string.show_member))) {
-                promptUnhide(room);
-            } else {
-                confirmLeave(room);
-            }
-        }).show();
-    }
-
-    /**
-     * Draws joined members first, then invited and former members, followed by the range-mark legend.
-     */
-    private void paintRoster(LinearLayout column, RoomRecord room, String self) {
-        column.removeAllViews();
-        RoomRoster roster = controller.roomRoster(room.id());
-        int joined = roster == null ? room.joinedIds().size() : roster.joinedCount();
-        int inRange = roster == null ? 0 : roster.inRangeCount();
-        column.addView(UiKit.text(this,
-                getString(R.string.roster_heading_count, Integer.valueOf(inRange),
-                        Integer.valueOf(joined)),
-                13f, UiKit.color(this, R.color.fn_accent), true));
-        if (roster != null) {
-            for (RoomRoster.Entry entry : roster.entries()) {
-                String name = entry.self()
-                        ? getString(R.string.you)
-                        : entry.hasName() ? entry.name() : controller.displayName(entry.identityHash());
-                StringBuilder line = new StringBuilder("\u00b7 ").append(name);
-                if (entry.hidden()) {
-                    line.append(getString(R.string.hidden_marker));
-                }
-                line.append(entry.inRange()
-                        ? getString(R.string.roster_in_range)
-                        : getString(R.string.roster_out_of_range));
-                column.addView(UiKit.text(this, line.toString(), 13f,
-                        UiKit.color(this, entry.inRange() ? R.color.fn_text : R.color.fn_muted), false));
-            }
-        }
-        StringBuilder groups = new StringBuilder();
-        appendGroup(groups, getString(R.string.invited_heading), room.invitedIds(), self);
-        appendGroup(groups, getString(R.string.left_heading), room.departedIds(), self);
-        if (groups.length() > 0) {
-            column.addView(UiKit.text(this, groups.toString().trim(), 12f,
-                    UiKit.color(this, R.color.fn_muted), false));
-        }
-
-        column.addView(UiKit.text(this, getString(R.string.roster_note), 11f,
-                UiKit.color(this, R.color.fn_muted), false), UiKit.matchWrap());
-    }
-
-    private void appendGroup(StringBuilder body, String heading, List<String> ids, String self) {
-        if (ids.isEmpty()) {
-            return;
-        }
-        body.append('\n').append(heading).append('\n');
-        for (String id : ids) {
-            body.append("\u00b7 ").append(controller.displayName(id)).append('\n');
-        }
-    }
-
-    private void promptRename(final RoomRecord room) {
-        EditText name = new EditText(this);
-        name.setText(room.title());
-        name.setSingleLine(true);
-        name.setTextSize(15f);
-        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        if (name.getText().length() > 0) {
-            name.setSelection(name.getText().length());
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.rename)
-                .setView(name)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.rename, (dialog, which) -> attempt(() ->
-                        controller.renameRoom(room.id(), name.getText().toString().trim())))
-                .show();
-    }
-
-    /**
-     * Only phones whose key this phone already holds can be invited, so the picker lists exactly
-     * those. A room cannot grow by asking a stranger: the frame has to be sealed to somebody.
-     */
-    private void promptInvite(final RoomRecord room) {
-        final List<PeerProfile> candidates = controller.invitable(room.id());
-        if (candidates.isEmpty()) {
-            Toast.makeText(this, R.string.nobody_to_invite, Toast.LENGTH_LONG).show();
-            return;
-        }
-        String[] labels = new String[candidates.size()];
-        for (int i = 0; i < candidates.size(); i++) {
-            labels[i] = controller.displayName(candidates.get(i).identityHash());
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.invite_someone)
-                .setItems(labels, (dialog, which) -> attempt(() ->
-                        controller.inviteToRoom(room.id(), candidates.get(which).identityHash())))
-                .show();
-    }
-
-    private void promptRemove(final RoomRecord room) {
-        String self = selfId();
-        ArrayList<String> targets = new ArrayList<String>();
-        for (String id : room.joinedIds()) {
-            if (!id.equals(self)) {
-                targets.add(id);
-            }
-        }
-        if (targets.isEmpty()) {
-            return;
-        }
-        String[] labels = new String[targets.size()];
-        for (int i = 0; i < targets.size(); i++) {
-            labels[i] = controller.displayName(targets.get(i));
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.pick_member)
-                .setItems(labels, (dialog, which) -> attempt(() ->
-                        controller.revokeFromRoom(room.id(), targets.get(which))))
-                .show();
-    }
-
-    private int hiddableCount(RoomRecord room) {
-        Set<String> hidden = controller.hiddenIn(room.id());
-        int count = 0;
-        for (String id : room.joinedIds()) {
-            if (!id.equals(selfId()) && !hidden.contains(id)) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    /**
-     * Hides one member's lines without removing them from the room. The room keeps its roster and
-     * everyone keeps receiving everything; only this screen stops showing what that one phone said.
-     */
-    private void promptHide(final RoomRecord room) {
-        Set<String> hidden = controller.hiddenIn(room.id());
-        ArrayList<String> targets = new ArrayList<String>();
-        for (String id : room.joinedIds()) {
-            if (!id.equals(selfId()) && !hidden.contains(id)) {
-                targets.add(id);
-            }
-        }
-        if (targets.isEmpty()) {
-            Toast.makeText(this, R.string.nobody_hidden, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String[] labels = new String[targets.size()];
-        for (int i = 0; i < targets.size(); i++) {
-            labels[i] = controller.displayName(targets.get(i));
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.pick_hidden_member)
-                .setItems(labels, (dialog, which) ->
-                        attempt(() -> controller.hideInRoom(room.id(), targets.get(which))))
-                .show();
-    }
-
-    private void promptUnhide(final RoomRecord room) {
-        Set<String> hidden = controller.hiddenIn(room.id());
-        if (hidden.isEmpty()) {
-            return;
-        }
-        final ArrayList<String> targets = new ArrayList<String>(hidden);
-        String[] labels = new String[targets.size()];
-        for (int i = 0; i < targets.size(); i++) {
-            labels[i] = controller.displayName(targets.get(i));
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.pick_hidden_member)
-                .setItems(labels, (dialog, which) ->
-                        attempt(() -> controller.unhideInRoom(room.id(), targets.get(which))))
-                .show();
-    }
-
-    /** Blocking or unblocking the one phone this conversation is with. */
     private void showPeerActions() {
         final boolean blocked = controller.isBlocked(peerId);
         String[] actions = {getString(blocked ? R.string.unblock_phone : R.string.block_phone)};
@@ -659,23 +313,6 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
                 .show();
     }
 
-    private void confirmLeave(final RoomRecord room) {
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.confirm_leave_title, room.title()))
-                .setMessage(R.string.confirm_leave_message)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.leave, (dialog, which) -> {
-                    try {
-                        controller.leaveRoom(room.id());
-                    } catch (RuntimeException failure) {
-                        Toast.makeText(this, failure.getMessage(), Toast.LENGTH_SHORT).show();
-                    }
-                    finish();
-                })
-                .show();
-    }
-
-    /** Runs one room change, reporting refusal instead of throwing past the dialog. */
     private void attempt(Runnable change) {
         try {
             change.run();
@@ -693,8 +330,6 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         try {
             if (openRoomMode()) {
                 controller.sendRoomMessage(text);
-            } else if (roomMode()) {
-                controller.sendRoomMessage(roomId, text);
             } else {
                 controller.sendMessage(peerId, text);
             }
@@ -707,12 +342,13 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
 
     private void confirmClear() {
         new AlertDialog.Builder(this)
-                .setTitle(roomMode() ? R.string.clear_room_title : R.string.clear_conversation_title)
-                .setMessage(roomMode()
+                .setTitle(openRoomMode()
+                        ? R.string.clear_room_title : R.string.clear_conversation_title)
+                .setMessage(openRoomMode()
                         ? R.string.clear_room_message : R.string.clear_conversation_message)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.clear, (dialog, which) -> {
-                    if (roomMode()) {
+                    if (openRoomMode()) {
                         controller.clearRoom(roomId);
                     } else {
                         controller.clearConversation(peerId);
@@ -729,11 +365,9 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
 
     @Override
     public void onIncomingMessage(MessageRecord message) {
-        if (roomMode()) {
-            if (message.inRoom() && message.roomId().equals(roomId)) {
-                render();
-            }
-        } else if (message.peerId().equals(peerId) && !message.inRoom()) {
+        if (openRoomMode()) {
+            render();
+        } else if (message.peerId().equals(peerId)) {
             render();
         }
     }

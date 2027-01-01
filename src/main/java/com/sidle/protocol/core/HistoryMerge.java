@@ -15,7 +15,6 @@ import java.util.Set;
  * loses something a person cannot get back:
  *
  * <ul>
- *   <li>a line already delivered on this phone cannot be made queued again by an older backup;</li>
  *   <li>the order of a transcript is decided by the instant, then by the id, so restoring the same file
  *       twice cannot shuffle two lines that share a millisecond;</li>
  *   <li>the cap drops the oldest lines, because a store that grows without bound is a store that eventually
@@ -23,6 +22,9 @@ import java.util.Set;
  *   <li>a profile is forgotten last when it belongs to a conversation still on the phone, since dropping it
  *       takes with it the public key needed to write to that peer again.</li>
  * </ul>
+ *
+ * <p>There are no delivery or read receipts to fold: §4 says there are none, so a line from a backup is only
+ * the text and the instant, never a claim that a phone already on screen disagrees with.
  *
  * <p>This lives in the core because it is policy, and policy that is only reviewed is policy that drifts.
  * The caller owns the file and JSON; this class owns the merge decisions.
@@ -50,9 +52,9 @@ public final class HistoryMerge {
     /**
      * The union of two transcripts, keyed by line id.
      *
-     * <p>A line the phone already has wins, because its state is the phone's own observation. The one
-     * exception is delivery: if the arriving copy says the line was delivered and this phone only knows it
-     * was queued, that state is taken. Every other field remains this phone's own.
+     * <p>A line the phone already has wins, because its text is the phone's own observation of what was said.
+     * The two transcripts can still disagree about a later line, so a new id joins the union; an existing id
+     * is left as it was on this phone.
      */
     public static List<MessageRecord> merge(List<MessageRecord> existing,
             List<MessageRecord> incoming) {
@@ -68,30 +70,12 @@ public final class HistoryMerge {
         }
         for (MessageRecord line : incoming) {
             if (known.contains(line.id())) {
-                for (int i = 0; i < merged.size(); i++) {
-                    MessageRecord held = merged.get(i);
-                    if (held.id().equals(line.id())) {
-                        merged.set(i, withBetterEvidence(held, line));
-                        break;
-                    }
-                }
-            } else {
-                merged.add(line);
-                known.add(line.id());
+                continue;
             }
+            merged.add(line);
+            known.add(line.id());
         }
         return ordered(merged);
-    }
-
-    /**
-     * Keeps this phone's line, upgrading only its delivery state when the arriving copy knows more.
-     */
-    private static MessageRecord withBetterEvidence(MessageRecord held, MessageRecord arriving) {
-        if (MessageRecord.STATE_DELIVERED.equals(held.state())
-                || !MessageRecord.STATE_DELIVERED.equals(arriving.state())) {
-            return held;
-        }
-        return held.withState(MessageRecord.STATE_DELIVERED);
     }
 
     /** A transcript in the order it happened: by instant, then by id so a millisecond cannot flip. */
@@ -101,7 +85,9 @@ public final class HistoryMerge {
         return copy;
     }
 
-    /** The newest {@code maximum} lines of an ordered transcript; the oldest are dropped. */
+    /**
+     * The newest {@code maximum} lines of an ordered transcript; the oldest are dropped.
+     */
     public static List<MessageRecord> trimmed(List<MessageRecord> ordered, int maximum) {
         if (maximum < 0) {
             throw new IllegalArgumentException("A cap is never negative");

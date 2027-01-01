@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Base64;
 
-import com.sidle.protocol.core.AffinityGroup;
 import com.sidle.protocol.core.Envelope;
 import com.sidle.protocol.core.FloodPolicy;
 import com.sidle.protocol.core.GroupChat;
@@ -14,14 +13,7 @@ import com.sidle.protocol.core.Identity;
 import com.sidle.protocol.core.MessageRecord;
 import com.sidle.protocol.core.OpenRoom;
 import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.PhotoChunk;
-import com.sidle.protocol.core.PhotoIndex;
-import com.sidle.protocol.core.PhotoMeta;
-import com.sidle.protocol.core.PhotoRequest;
-import com.sidle.protocol.core.Profile;
-import com.sidle.protocol.core.RoomFrame;
 import com.sidle.protocol.core.RoomLine;
-import com.sidle.protocol.core.RoomRecord;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -42,6 +34,13 @@ import java.util.Set;
 /**
  * App-private persistence. The whole state blob is encrypted with the Android Keystore wrap key,
  * so chat text, interests, and pending ciphertext envelopes are not stored in clear text.
+ *
+ * <p>The protocol has a single conversation you share with your neighbourhood (the open room) plus
+ * private messages to individual people. This store keeps only those two things: room lines for the
+ * open room, and sealed messages to peers. A private conversation has no room of its own and no
+ * invitation ledger — it is just the lines between two people. The one membership control it does
+ * have, whether you want to read them, is a per-peer gate opened the moment you send a message (that
+ * is your implicit approval), and closed the instant you block that person.
  */
 public final class LocalStore {
     private static final String PREFS = "sidle.state";
@@ -54,13 +53,11 @@ public final class LocalStore {
     /** How long an acknowledgement keeps being repeated, in case the first exchange failed. */
     private static final long ACK_LIFETIME_MILLIS = 120_000L;
     private static final int MAX_PENDING_ACKS = 512;
-    /** How many local groups are worth keeping; beyond this the list stops being a shortlist. */
-    private static final int MAX_GROUPS = 12;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final SharedPreferences preferences;
     private final IdentityVault vault;
-    private final LinkedHashMap<String, PeerProfile> profiles = new LinkedHashMap<String, PeerProfile>();
+    private LinkedHashSet<PeerProfile> profiles = new LinkedHashSet<PeerProfile>();
     private final LinkedHashSet<String> interests = new LinkedHashSet<String>();
     private final ArrayList<MessageRecord> messages = new ArrayList<MessageRecord>();
     private final LinkedHashMap<String, String> envelopes = new LinkedHashMap<String, String>();
@@ -68,41 +65,16 @@ public final class LocalStore {
     /** Receipts this node has to repeat, keyed by wire id, with the first time each was owed. */
     private final LinkedHashMap<String, PendingAck> acknowledgements =
             new LinkedHashMap<String, PendingAck>();
-    /** Private rooms, oldest first. The open room is not stored: it is the mesh itself. */
-    private final LinkedHashMap<String, RoomRecord> rooms = new LinkedHashMap<String, RoomRecord>();
+    /** Peers this phone has accepted a private chat with: someone you have messaged, or unblocked. */
+    private final LinkedHashSet<String> accepting = new LinkedHashSet<String>();
     /** Phones refused at the door. Blocking is local: the other side is never told. */
     private final LinkedHashSet<String> blockedIds = new LinkedHashSet<String>();
-    /** Members whose lines are hidden inside one room: room id to identities. */
-    private final LinkedHashMap<String, LinkedHashSet<String>> hidden =
-            new LinkedHashMap<String, LinkedHashSet<String>>();
-    /** When each outstanding invitation was sent, keyed "room|peer", so it can expire. */
-    private final LinkedHashMap<String, Long> inviteTimes = new LinkedHashMap<String, Long>();
-    /** Room lines this phone still owes the air, by message id, with the instant to offer them. */
+    /** Room lines this phone still owes the air, keyed by message id, oldest first. */
     private final LinkedHashMap<String, Held> broadcasts = new LinkedHashMap<String, Held>();
     /** How many unsent room lines this phone keeps before the oldest is let go. */
     private static final int MAX_BROADCASTS = 96;
     /** Encoded room-line bytes; both queues use the same bounded storage budget. */
     private static final int MAX_BROADCAST_BYTES = 512 * 1024;
-    /** This phone's own signed profile frame, and when the name was set. Empty until a name is chosen. */
-    private String myProfile = "";
-    private long myProfileAtMillis = 0L;
-    /**
-     * Which portraits this phone holds, by digest, with the size and instants the sheet needs.
-     *
-     * <p>The bytes live as files named after their own hash; this is only the index of them, kept encrypted
-     * with everything else so a backup carries what a person would expect a backup to carry.
-     */
-    private final PhotoIndex photos = new PhotoIndex();
-    /**
-     * Groups of people this phone put together itself, by id.
-     *
-     * <p>A group is local: it is never announced, never published and never travels. It exists so that
-     * inviting eight people to a room is one action rather than eight, and so that a person can see who
-     * they would be inviting before anything is sent.
-     */
-    private final LinkedHashMap<String, AffinityGroup> groups =
-            new LinkedHashMap<String, AffinityGroup>();
-
     public LocalStore(Context context, IdentityVault vault) {
         this(context, vault, "");
     }
@@ -111,8 +83,8 @@ public final class LocalStore {
      * The same store under a name of its own.
      *
      * <p>Production passes {@code ""} and keeps {@code sidle.state}; the self-test passes one
-     * name per simulated phone so two controllers can hold different chats, different photos and
-     * different groups without one overwriting the other.
+     * name per simulated phone so two controllers can hold different chats and different photos
+     * without one overwriting the other.
      */
     public LocalStore(Context context, IdentityVault vault, String namespace) {
         String suffix = namespace == null || namespace.isEmpty() ? "" : "." + namespace;
@@ -149,118 +121,94 @@ public final class LocalStore {
     }
 
     public synchronized Collection<PeerProfile> profiles() {
-        return Collections.unmodifiableList(new ArrayList<PeerProfile>(profiles.values()));
+        return Collections.unmodifiableList(new ArrayList<PeerProfile>(profiles));
     }
 
     public synchronized PeerProfile profile(String identityHash) {
-        return profiles.get(identityHash);
+        for (PeerProfile profile : profiles) {
+            if (profile.identityHash().equals(identityHash)) {
+                return profile;
+            }
+        }
+        return null;
     }
 
-    // ---- portraits ----
-
-    /** The digests of every portrait this phone holds, which is what a sheet asks before offering a fetch. */
-    public synchronized Set<String> photoDigests() {
-        return Collections.unmodifiableSet(new LinkedHashSet<String>(photos.digests()));
-    }
-
-    public synchronized boolean hasPhoto(String digest) {
-        return digest != null && photos.contains(digest);
-    }
 
     /**
-     * Records a portrait this phone now holds, and names the digests it had to let go of.
+     * Records a peer's key, interests and how recently this phone saw them, learned directly from a
+     * profile frame rather than through a private message.
      *
-     * <p>The index is bounded in count and in bytes, so keeping a new photo can evict an old one. The
-     * caller deletes the files those digests named: the index is the list of what this phone claims to
-     * hold, and a claim without a file is worse than no claim at all.
+     * <p>An opened private envelope updates the same record (the sender is here, in the cryptographic
+     * sense), but a frame this phone cannot open is still evidence of a presence and a key, so it is
+     * recorded here too. A record this phone already holds keeps whatever this phone has already
+     * checked: a fresh sighting can blank a verified name, so a record that already has a public key
+     * keeps it and only refreshes its freshness.
      */
-    public synchronized List<String> rememberPhoto(String digest, int byteLength, long nowMillis) {
-        List<String> evicted = photos.put(PhotoMeta.requireDigest(digest), byteLength, nowMillis);
-        save();
-        return evicted;
-    }
-
-    /** Marks a photo as just used, so the oldest untouched one is the one evicted next. */
-    public synchronized boolean touchPhoto(String digest, long nowMillis) {
-        if (digest == null || !photos.touch(digest, nowMillis)) {
-            return false;
-        }
-        save();
-        return true;
-    }
-
-    /** Forgets one photo and answers with its digest, or null when this phone did not hold it. */
-    public synchronized String forgetPhoto(String digest) {
-        if (digest == null) {
-            return null;
-        }
-        String removed = photos.remove(digest);
-        if (removed != null) {
-            save();
-        }
-        return removed;
-    }
-
-    // ---- groups ----
-
-    public synchronized List<AffinityGroup> groups() {
-        return Collections.unmodifiableList(new ArrayList<AffinityGroup>(groups.values()));
-    }
-
-    public synchronized AffinityGroup group(String id) {
-        return id == null ? null : groups.get(id);
-    }
-
-    /**
-     * Keeps one group, under its id.
-     *
-     * <p>Two groups may share a name: the id is what a member list belongs to, and renaming a group to a
-     * name another one already has must not silently merge the two lists. The screen is where a repeated
-     * name is worth pointing out, because only the person knows whether it is the same people.
-     */
-    public synchronized void putGroup(AffinityGroup group) {
-        if (group == null) {
-            throw new NullPointerException("A group is required");
-        }
-        if (!groups.containsKey(group.id()) && groups.size() >= MAX_GROUPS) {
-            throw new IllegalStateException("You can keep up to " + MAX_GROUPS + " groups");
-        }
-        groups.put(group.id(), group);
-        save();
-    }
-
-    public synchronized boolean removeGroup(String id) {
-        if (id == null || groups.remove(id) == null) {
-            return false;
-        }
-        save();
-        return true;
-    }
-
-    public synchronized void upsertProfile(PeerProfile incoming) {
-        if (incoming == null) {
+    public synchronized void observePeer(String id, byte[] key, Set<String> interests,
+            long nowMillis, int bucket) {
+        if (id == null) {
             return;
         }
-        PeerProfile previous = profiles.get(incoming.identityHash());
-        PeerProfile profile = incoming;
-        if (previous != null) {
-            // A P frame carries a key and interests and says nothing about a name or a portrait, so a
-            // record rebuilt around a fresh sighting keeps what this phone already checked. The
-            // seven-argument constructor sets the name fields to empty values, which is why a name
-            // could be verified and then read back as "" a moment later.
-            boolean named = !incoming.username().isEmpty();
-            profile = new PeerProfile(incoming.identityHash(),
-                    incoming.publicKey() != null ? incoming.publicKey() : previous.publicKey(),
-                    incoming.interests().isEmpty() ? previous.interests() : incoming.interests(),
-                    incoming.observedAtMillis(), incoming.lastSeenMillis(),
-                    incoming.distanceBucket(), incoming.direct())
-                    .withName(named ? incoming.username() : previous.username(),
-                            named ? incoming.photoDigest() : previous.photoDigest(),
-                            named ? incoming.profileAtMillis() : previous.profileAtMillis());
+        PeerProfile previous = profile(id);
+        if (previous == null) {
+            profiles.add(new PeerProfile(id, key, interests, nowMillis, nowMillis,
+                    Math.max(0, bucket), false));
+            save();
+            return;
         }
-        profiles.put(profile.identityHash(), profile);
-        pruneProfiles();
+        PeerProfile next = previous;
+        if (!next.hasPublicKey()) {
+            next = next.withKey(key);
+        }
+        profiles.remove(previous);
+        profiles.add(next.withSeen(nowMillis, next.distanceBucket(), true)
+                .withInterests(interests, nowMillis, next.distanceBucket()));
         save();
+    }
+
+    /**
+     * Replaces this peer's record, or adds it when it is new. A name is never stored here: a peer's
+     * name and face are the same on every phone because they are derived from their own key, so there
+     * is nothing to win or to replay here — this only records what the caller already checked.
+     */
+    public synchronized void upsertPeer(PeerProfile profile) {
+        if (profile == null || profile.identityHash() == null || profile.identityHash().isEmpty()) {
+            return;
+        }
+        PeerProfile previous = profile(profile.identityHash());
+        if (previous != null) {
+            profiles.remove(previous);
+        }
+        profiles.add(profile);
+        save();
+    }
+
+    /**
+     * Stores one peer record: a copy of {@link #upsertPeer}, kept so the test files can
+     * record a profile with a name exactly the way production does.
+     */
+    public synchronized void upsertProfile(PeerProfile profile) {
+        upsertPeer(profile);
+    }
+
+    /** True for a private chat this phone has accepted: you opened it by messaging that person. */
+    public synchronized boolean isAccepting(String peerId) {
+        return peerId != null && accepting.contains(peerId);
+    }
+
+    /**
+     * Closes or reopens the private-chat gate with one person. Blocking closes it: their words reach
+     * nobody on this phone. Unblocking reopens it, so the same person's messages start reaching you
+     * again the moment the block is lifted — which is exactly what the block list promises.
+     */
+    public synchronized void setGate(String peerId, boolean open) {
+        if (peerId == null) {
+            return;
+        }
+        boolean changed = open ? accepting.add(peerId) : accepting.remove(peerId);
+        if (changed) {
+            save();
+        }
     }
 
     public synchronized List<MessageRecord> messagesWith(String peerId) {
@@ -273,23 +221,22 @@ public final class LocalStore {
         return Collections.unmodifiableList(result);
     }
 
-    /** The transcript of one room, markers and all, in the order things happened. */
+    /** The transcript of the open room, markers and all, in the order things happened. */
     public synchronized List<MessageRecord> messagesIn(String roomId) {
         ArrayList<MessageRecord> result = new ArrayList<MessageRecord>();
         for (MessageRecord message : messages) {
-            if (message.inRoom() && message.roomId().equals(roomId)
-                    && !hiddenFrom(roomId, message.peerId())) {
+            if (message.inRoom() && message.roomId().equals(roomId)) {
                 result.add(message);
             }
         }
         return Collections.unmodifiableList(result);
     }
 
+    /** The most recent line the open room has heard, most recent first, or null when it is silent. */
     public synchronized MessageRecord latestInRoom(String roomId) {
         for (int i = messages.size() - 1; i >= 0; i--) {
             MessageRecord message = messages.get(i);
-            if (message.inRoom() && message.roomId().equals(roomId)
-                    && !hiddenFrom(roomId, message.peerId())) {
+            if (message.inRoom() && message.roomId().equals(roomId)) {
                 return message;
             }
         }
@@ -330,30 +277,6 @@ public final class LocalStore {
         return null;
     }
 
-    // ---- private rooms ----
-
-    public synchronized List<RoomRecord> rooms() {
-        return new ArrayList<RoomRecord>(rooms.values());
-    }
-
-    public synchronized RoomRecord room(String roomId) {
-        return roomId == null ? null : rooms.get(roomId);
-    }
-
-    /**
-     * Stores a room and persists immediately. Membership is a decision that must survive the app
-     * being closed a moment later, so there is no deferred save here.
-     */
-    public synchronized void putRoom(RoomRecord record) {
-        if (record == null) {
-            throw new NullPointerException("Room must not be null");
-        }
-        rooms.put(record.id(), record);
-        save();
-    }
-
-    // ---- visibility: block, hide, invite age ----
-
     public synchronized Set<String> blocked() {
         return Collections.unmodifiableSet(new LinkedHashSet<String>(blockedIds));
     }
@@ -366,79 +289,25 @@ public final class LocalStore {
      * Blocks or unblocks one phone. A blocked phone's envelopes are not opened, not stored and not
      * acknowledged, so nothing it says can reach the transcript; the relay copies it addressed to
      * others still pass through, because blocking is about what this phone reads, not about
-     * cutting a third party's connection.
+     * cutting a third party's connection. Blocking also closes the private-chat gate with them;
+     * unblocking reopens it.
      */
     public synchronized boolean setBlocked(String identityHash, boolean blocked) {
         if (identityHash == null || identityHash.isEmpty()) {
             return false;
         }
+        boolean gate = blocked ? accepting.remove(identityHash) : accepting.add(identityHash);
         boolean changed = blocked ? blockedIds.add(identityHash) : blockedIds.remove(identityHash);
-        if (changed) {
+        if (changed || gate) {
             save();
         }
         return changed;
     }
 
-    public synchronized Set<String> hiddenIn(String roomId) {
-        LinkedHashSet<String> ids = hidden.get(roomId);
-        return ids == null ? Collections.<String>emptySet()
-                : Collections.unmodifiableSet(new LinkedHashSet<String>(ids));
-    }
-
-    public synchronized boolean hideInRoom(String roomId, String identityHash) {
-        if (roomId == null || identityHash == null) {
-            return false;
-        }
-        LinkedHashSet<String> ids = hidden.get(roomId);
-        if (ids == null) {
-            ids = new LinkedHashSet<String>();
-            hidden.put(roomId, ids);
-        }
-        if (!ids.add(identityHash)) {
-            return false;
-        }
-        save();
-        return true;
-    }
-
-    public synchronized boolean unhideInRoom(String roomId, String identityHash) {
-        LinkedHashSet<String> ids = hidden.get(roomId);
-        if (ids == null || !ids.remove(identityHash)) {
-            return false;
-        }
-        if (ids.isEmpty()) {
-            hidden.remove(roomId);
-        }
-        save();
-        return true;
-    }
-
-    /** A line is hidden when the member who wrote it was hidden in that room. */
-    private boolean hiddenFrom(String roomId, String senderId) {
-        LinkedHashSet<String> ids = hidden.get(roomId);
-        return ids != null && ids.contains(senderId);
-    }
-
-    public synchronized long inviteSentAt(String roomId, String peerId) {
-        Long sentAt = inviteTimes.get(roomId + "|" + peerId);
-        return sentAt == null ? 0L : sentAt.longValue();
-    }
-
-    public synchronized void markInvited(String roomId, String peerId, long nowMillis) {
-        inviteTimes.put(roomId + "|" + peerId, Long.valueOf(nowMillis));
-        save();
-    }
-
-    public synchronized void clearInvite(String roomId, String peerId) {
-        if (inviteTimes.remove(roomId + "|" + peerId) != null) {
-            save();
-        }
-    }
-
     /**
-     * Says something in a room: one line, signed by this phone, offered to whoever hears it.
+     * Says something in the open room: one line, signed by this phone, offered to whoever hears it.
      *
-     * <p>A room has no key at any size, so there is no copy per member and no audience list. One
+     * <p>The room has no key at any size, so there is no copy per member and no audience list. One
      * line goes out, and the mesh carries it as far as it goes: any phone that hears it may pass it
      * on, member or not, because carrying a message and being allowed to read it are different
      * questions. What keeps that safe is the signature — a relay can drop the line but cannot alter
@@ -457,7 +326,7 @@ public final class LocalStore {
         markSeen(id);
         holdBroadcast(line, nowMillis + FloodPolicy.jitterMillis(id));
         MessageRecord record = new MessageRecord(id, "", MessageRecord.DIRECTION_OUT, line.body(),
-                nowMillis, MessageRecord.STATE_QUEUED, roomIdHex);
+                nowMillis, roomIdHex);
         messages.add(record);
         trimMessages();
         save();
@@ -483,7 +352,7 @@ public final class LocalStore {
         if (seenEnvelopeIds.contains(id)) {
             return Received.duplicate(author);
         }
-        PeerProfile profile = profiles.get(author);
+        PeerProfile profile = profiles().isEmpty() ? null : profile(author);
         boolean knownAuthor = profile != null && profile.hasPublicKey();
         if (knownAuthor
                 && !CryptoBox.verify(line.signedBytes(), line.signature(), profile.publicKey())) {
@@ -503,19 +372,10 @@ public final class LocalStore {
             save();
             return Received.stranger(author, carried);
         }
-        if (!rooms.containsKey(line.room().value())
-                && !OpenRoom.id().value().equals(line.room().value())) {
-            // Not this phone's conversation: it carries the line and keeps nothing.
-            save();
-            return Received.foreign(author, carried);
-        }
         MessageRecord stored = new MessageRecord(id, author, MessageRecord.DIRECTION_IN,
-                line.body(), line.createdMillis(), MessageRecord.STATE_RECEIVED,
-                line.room().value());
+                line.body(), line.createdMillis(), line.room().value());
         messages.add(stored);
         trimMessages();
-        pruneProfiles();
-        acknowledgements.put(id, new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis));
         capAcknowledgements();
         save();
         return Received.message(author, stored);
@@ -530,29 +390,31 @@ public final class LocalStore {
      */
     public synchronized List<String> pendingBroadcasts(long nowMillis, int max) {
         ArrayList<String> frames = new ArrayList<String>();
-        boolean changed = false;
-        Iterator<Map.Entry<String, Held>> entries = broadcasts.entrySet().iterator();
-        while (entries.hasNext()) {
-            Map.Entry<String, Held> entry = entries.next();
+        ArrayList<String> expired = new ArrayList<String>();
+        Iterator<Map.Entry<String, Held>> it = broadcasts.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, Held> entry = it.next();
             Held held = entry.getValue();
             RoomLine line;
             try {
                 line = RoomLine.decode(held.line);
             } catch (IllegalArgumentException malformed) {
-                entries.remove();
-                changed = true;
+                expired.add(entry.getKey());
                 continue;
             }
             if (!FloodPolicy.withinLifetime(line.createdMillis(), nowMillis)) {
-                entries.remove();
-                changed = true;
+                expired.add(entry.getKey());
                 continue;
             }
             if (frames.size() < max && held.offerAtMillis <= nowMillis) {
                 frames.add(held.line);
             }
         }
-        if (changed) {
+        if (!expired.isEmpty()) {
+            for (String id : expired) {
+                broadcasts.remove(id);
+            }
+            // Expiry is a state change too. Otherwise a restart resurrects every expired line.
             save();
         }
         return frames;
@@ -573,18 +435,15 @@ public final class LocalStore {
     }
 
     private boolean holdBroadcast(RoomLine line, long offerAtMillis) {
-        String encoded = line.encode();
-        if (encodedBytes(encoded) > MAX_BROADCAST_BYTES) {
-            return false;
-        }
-        broadcasts.put(line.messageId(), new Held(encoded, offerAtMillis));
+        broadcasts.put(line.messageId(), new Held(line.encode(), offerAtMillis));
         capBroadcasts();
         return broadcasts.containsKey(line.messageId());
     }
 
     /**
-     * Keeps the newest lines within both the item and byte budgets. A queue that grows without
-     * bound is a phone that slowly stops working; the oldest unsent line is evicted first.
+     * Keeps the newest lines within both the item and byte budgets, oldest first. A queue that grows
+     * without bound is a phone that slowly stops working; the oldest line goes first, whether the
+     * queue crossed its item limit or its byte limit.
      */
     private boolean capBroadcasts() {
         boolean changed = false;
@@ -603,34 +462,46 @@ public final class LocalStore {
         return changed;
     }
 
-    /** This phone's own signed profile frame, or empty when no name has been chosen. */
-    public synchronized String myProfile() {
-        return myProfile;
+    /** A room line still owed the air, with the instant it was first offered at. */
+    private static final class Held {
+        final String line;
+        final long offerAtMillis;
+        final long expiresAtMillis;
+
+        Held(String line, long offerAtMillis) {
+            this.line = line;
+            this.offerAtMillis = offerAtMillis;
+            this.expiresAtMillis = offerAtMillis + FloodPolicy.MAX_AGE_MILLIS;
+        }
+    }
+
+    /** A receipt this phone owes a sender: a signed frame it must repeat until the message expires. */
+    private static final class PendingAck {
+        final String frame;
+        final long firstSeenMillis;
+
+        PendingAck(String frame, long firstSeenMillis) {
+            this.frame = frame;
+            this.firstSeenMillis = firstSeenMillis;
+        }
     }
 
     /**
-     * Records this phone's own signed profile, so the next launch can publish it again without asking
-     * the keystore to sign a second time. The frame carries its own signature; nothing here re-derives it.
-     */
-    public synchronized void putMyProfile(String frame, long atMillis) {
-        myProfile = frame == null ? "" : frame;
-        myProfileAtMillis = atMillis < 0L ? 0L : atMillis;
-        save();
-    }
-
-    /**
-     * Sends one membership frame to one peer, sealed in the ordinary way.
+     * Sends one sealed peer-to-peer envelope to one person WITHOUT storing a transcript line: it seals
+     * the plaintext for the peer's key, queues the ciphertext, and returns the wire id, or null when
+     * this phone holds no key for that peer yet.
      *
-     * <p>A frame is not a message: it is not stored in the transcript, but it is acknowledged like
-     * one, because the sender needs to know the invitation arrived before wondering why nobody
-     * answered. Returns the wire id, or null when this phone holds no key for that peer yet — which
-     * is the honest condition for "I cannot address you until we have met".
+     * <p>Unlike {@link #sendMessage}, a frame is a piece of control traffic — a signed profile, a photo
+     * request, or a photo piece — which must travel sealed and peer-to-peer (the DM model) but must
+     * never become a line in a transcript or a reminder to accept. A private chat has no transcript of
+     * its own: only the two people's words do. Sending one is not an approval here, only the message
+     * path is. The store keeps nothing of it except the queued ciphertext.
      */
     public synchronized String sendFrame(String peerId, String plaintext, long nowMillis) {
         if (peerId == null || plaintext == null || plaintext.isEmpty()) {
             return null;
         }
-        PeerProfile profile = profiles.get(peerId);
+        PeerProfile profile = profile(peerId);
         if (profile == null || !profile.hasPublicKey()) {
             return null;
         }
@@ -647,8 +518,16 @@ public final class LocalStore {
         return id;
     }
 
+    /**
+     * Sends one private message to one person, sealed for their key alone.
+     *
+     * <p>There is no room to join and no invitation to answer: a private chat is just the first
+     * message. Sending one is the phone's implicit approval, so the sender is marked as accepting this
+     * peer and their replies are kept from now on. The message is queued for delivery, and its id is
+     * returned so the screen can show it going out.
+     */
     public synchronized String sendMessage(String peerId, String text, long nowMillis) {
-        PeerProfile profile = profiles.get(peerId);
+        PeerProfile profile = profile(peerId);
         if (profile == null || !profile.hasPublicKey()) {
             throw new IllegalStateException("This peer has not shared a public key yet");
         }
@@ -661,82 +540,36 @@ public final class LocalStore {
             throw new IllegalStateException("This message is too old or too large to queue");
         }
         markSeen(id);
+        // Sending is an implicit approval: from this instant their messages reach you.
+        accepting.add(peerId);
         messages.add(new MessageRecord(id, peerId, MessageRecord.DIRECTION_OUT,
-                text.trim(), nowMillis, MessageRecord.STATE_QUEUED));
+                text.trim(), nowMillis));
         trimMessages();
         save();
         return id;
     }
 
-    /** A marker this phone wrote about somebody's presence: no envelope, no sender, no receipt. */
+    /** A marker this phone wrote about someone's presence in the open room: no envelope, no receipt. */
     public synchronized void addSystemLine(String roomIdHex, String text, long atMillis) {
         if (text == null || text.trim().isEmpty()) {
             return;
         }
         messages.add(new MessageRecord(randomId(), "", MessageRecord.DIRECTION_SYS,
-                text.trim(), atMillis, MessageRecord.STATE_RECEIVED, roomIdHex));
+                text.trim(), atMillis, roomIdHex));
         trimMessages();
         save();
     }
 
-    /**
-     * Applies one receipt after the controller has verified its signature and the acker's key.
-     *
-     * <p>A room line is one broadcast: any valid signed receipt stops its retransmission. A direct
-     * message or sealed control frame is addressed to one person, so only that recipient can retire
-     * it. A receipt from any other identity changes nothing.
-     *
-     * @return true when stored state changed; repeated or misattributed receipts return false
-     */
-    public synchronized boolean applyReceipt(String wireId, String ackerId) {
-        if (wireId == null || wireId.isEmpty() || ackerId == null || ackerId.isEmpty()) {
-            return false;
-        }
-        boolean changed = false;
-        for (int i = 0; i < messages.size(); i++) {
-            MessageRecord message = messages.get(i);
-            if (message.incoming() || message.system() || !wireId.equals(message.id())) {
-                continue;
-            }
-            if (message.inRoom()) {
-                if (!MessageRecord.STATE_DELIVERED.equals(message.state())) {
-                    messages.set(i, message.withState(MessageRecord.STATE_DELIVERED));
-                    changed = true;
-                }
-                // One signed line is the whole transmission, not one envelope per room member.
-                changed = broadcasts.remove(wireId) != null || changed;
-            } else if (ackerId.equals(message.peerId())
-                    && !MessageRecord.STATE_DELIVERED.equals(message.state())) {
-                messages.set(i, message.withState(MessageRecord.STATE_DELIVERED));
-                changed = true;
-            }
-        }
-        String stored = envelopes.get(wireId);
-        if (stored != null) {
-            try {
-                Envelope envelope = Envelope.fromWire(wireOf(stored));
-                if (ackerId.equals(envelope.recipientIdHex())) {
-                    envelopes.remove(wireId);
-                    changed = true;
-                }
-            } catch (IllegalArgumentException malformed) {
-                // A damaged queue entry must not make an otherwise valid receipt crash the phone.
-            }
-        }
-        if (changed) {
-            save();
-        }
-        return changed;
-    }
 
     /**
      * Handles a decrypted or relayed envelope. Envelopes addressed to another identity are
      * stored as opaque ciphertext for forwarding.
      *
-     * <p>An envelope opened here can contain an ordinary message, a signed profile, a photo frame,
-     * or a membership frame. Membership and photo frames are returned rather than acted on,
-     * because their meaning depends on controller state. Room lines use their own signed broadcast
-     * form and are handled by {@link #receiveRoomLine(RoomLine, long)}, never nested in a DM.
+     * <p>An envelope opened here can contain an ordinary private message, a signed profile, or a
+     * photo frame. A message is stored and returned; the rest are handed to the controller rather
+     * than acted on, because their meaning depends on controller state. Room lines use their own
+     * signed broadcast form and are handled by {@link #receiveRoomLine(RoomLine, long)}, never
+     * nested in a message.
      */
     public synchronized Received receiveEnvelope(Envelope envelope, long nowMillis, int ttlRemaining)
             throws CryptoBox.CryptoException {
@@ -772,49 +605,54 @@ public final class LocalStore {
         }
         CryptoBox.Opened opened = CryptoBox.open(envelope, vault, nowMillis);
         markSeen(id);
+        // A received envelope is a receipt the sender owed us: record it now and keep repeating it
+        // until the sender confirms delivery or the message expires, whichever comes first.
         acknowledgements.put(id, new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis));
         capAcknowledgements();
         // The sender was here in the cryptographic sense whether or not what it said is a message.
-        PeerProfile previous = profiles.get(opened.senderId());
+        PeerProfile previous = profile(opened.senderId());
         Set<String> observed = previous == null
                 ? Collections.<String>emptySet() : previous.interests();
         // An opened envelope proves the sender is here, but it says nothing about a name. Rebuilding
-        // the record from the seven-argument constructor would blank the name this phone already
-        // checked, so an existing record is only marked as seen.
-        profiles.put(opened.senderId(), previous != null && previous.hasPublicKey()
-                ? previous.withSeen(nowMillis, previous.distanceBucket(), true)
-                : new PeerProfile(opened.senderId(), envelope.senderPublicKey(), observed, nowMillis,
-                        nowMillis, previous == null ? 2 : previous.distanceBucket(), true));
-        if (PhotoRequest.looksLikeRequestFrame(opened.text())
-                || PhotoChunk.looksLikeChunkFrame(opened.text())) {
-            // A photo request or one piece of a photo. Neither is a message: it is never a line in a
-            // transcript, never relayed on this phone's own account, and only the controller decides
-            // whether to answer the request or keep the piece.
-            pruneProfiles();
+        // the record from a fresh sighting would blank the name this phone already checked, so an
+        // existing record is only marked as seen.
+        profiles = withSeen(profiles, previous, opened.senderId(), envelope.senderPublicKey(),
+                observed, nowMillis);
+        // A private message. It is kept only if this phone has accepted a chat with the sender: a
+        // message from anyone else reaches nobody, because accepting is what turns a stranger's words
+        // into a conversation. Sending one yourself is that acceptance, so the first reply you are
+        // likely to get is the one that opens the door.
+        if (!accepting.contains(opened.senderId())) {
             save();
-            return Received.photo(opened.senderId(), opened.text());
-        }
-        if (Profile.looksLikeProfileFrame(opened.text())) {
-            // A name this peer signed for itself. Whether it may be believed is the controller's
-            // question: only it knows which key belongs to which phone.
-            pruneProfiles();
-            save();
-            return Received.profile(opened.senderId(), opened.text());
-        }
-        if (RoomFrame.looksLikeRoomFrame(opened.text())) {
-            RoomFrame frame = RoomFrame.decode(opened.text());
-            pruneProfiles();
-            save();
-            return Received.frame(opened.senderId(), frame);
+            return Received.conversationDropped(opened.senderId());
         }
         MessageRecord stored = new MessageRecord(id, opened.senderId(),
-                MessageRecord.DIRECTION_IN, opened.text(), opened.createdAtMillis(),
-                MessageRecord.STATE_RECEIVED);
+                MessageRecord.DIRECTION_IN, opened.text(), opened.createdAtMillis());
         messages.add(stored);
         trimMessages();
-        pruneProfiles();
         save();
         return Received.message(opened.senderId(), stored);
+    }
+
+    private LinkedHashSet<PeerProfile> withSeen(LinkedHashSet<PeerProfile> set,
+            PeerProfile previous, String senderId, byte[] key, Set<String> interests, long nowMillis) {
+        LinkedHashSet<PeerProfile> next = new LinkedHashSet<PeerProfile>(set);
+        boolean replaced = false;
+        for (Iterator<PeerProfile> it = next.iterator(); it.hasNext();) {
+            PeerProfile p = it.next();
+            if (p.identityHash().equals(senderId)) {
+                it.remove();
+                replaced = true;
+            }
+        }
+        next.add(previous != null && previous.hasPublicKey()
+                ? previous.withSeen(nowMillis, previous.distanceBucket(), true)
+                : new PeerProfile(senderId, key, interests, nowMillis, nowMillis,
+                        previous == null ? 2 : previous.distanceBucket(), true));
+        if (!replaced && previous != null && !next.contains(previous)) {
+            next.add(previous);
+        }
+        return next;
     }
 
     public synchronized List<Offer> pendingEnvelopes(long nowMillis, int maximum,
@@ -823,9 +661,10 @@ public final class LocalStore {
         ArrayList<Offer> result = new ArrayList<Offer>();
         ArrayList<String> expired = new ArrayList<String>();
         for (Map.Entry<String, String> entry : envelopes.entrySet()) {
+            String wire = entry.getValue();
             try {
-                int ttl = ttlOf(entry.getValue());
-                Envelope envelope = Envelope.fromWire(wireOf(entry.getValue()));
+                int ttl = ttlOf(wire);
+                Envelope envelope = Envelope.fromWire(wireOf(wire));
                 if (envelope.expiresAtMillis() < nowMillis
                         || envelope.createdAtMillis() < cutoff
                         || ttl <= 0) {
@@ -870,9 +709,8 @@ public final class LocalStore {
 
     /**
      * Ends the direct-message conversation with one phone, which is what blocking them means: the
-     * private chat and its transcript go, and anything of theirs still waiting in the queue goes
-     * with it. Rooms are untouched — blocking a person is not leaving a channel, and a room they
-     * also speak in keeps its other authors.
+     * private chat and its transcript go, and anything of theirs still waiting in the queue goes with
+     * it.
      *
      * @return true when anything was removed
      */
@@ -891,46 +729,29 @@ public final class LocalStore {
         }
         messages.clear();
         messages.addAll(remaining);
-        for (RoomRecord record : new ArrayList<RoomRecord>(rooms.values())) {
-            // An unanswered invitation is not a conversation yet, but it is still a private chat
-            // with this person, and it must not survive the block either.
-            if (record.chat().isDirect() && (record.joinedIds().contains(peerId)
-                    || record.invitedIds().contains(peerId))) {
-                rooms.remove(record.id());
-                changed = true;
-                ArrayList<MessageRecord> kept = new ArrayList<MessageRecord>();
-                for (MessageRecord message : messages) {
-                    if (!message.inRoom() || !record.id().equals(message.roomId())) {
-                        kept.add(message);
-                    }
-                }
-                messages.clear();
-                messages.addAll(kept);
-            }
-        }
+        accepting.remove(peerId);
         ArrayList<String> drop = new ArrayList<String>();
         for (Map.Entry<String, String> entry : envelopes.entrySet()) {
-            Envelope envelope;
+            String wire = entry.getValue();
             try {
-                envelope = Envelope.fromWire(wireOf(entry.getValue()));
+                Envelope envelope = Envelope.fromWire(wireOf(wire));
+                if (peerId.equals(envelope.senderIdHex()) || peerId.equals(envelope.recipientIdHex())) {
+                    drop.add(entry.getKey());
+                }
             } catch (RuntimeException unreadable) {
                 continue;
             }
-            if (peerId.equals(envelope.senderIdHex()) || peerId.equals(envelope.recipientIdHex())) {
-                drop.add(entry.getKey());
-            }
         }
-        for (String id : drop) {
-            envelopes.remove(id);
-            changed = true;
+        for (String key : drop) {
+            envelopes.remove(key);
         }
-        if (changed) {
+        if (changed || !drop.isEmpty()) {
             save();
         }
-        return changed;
+        return changed || !drop.isEmpty();
     }
 
-    /** Removes this phone's copy of one room transcript. Other members keep theirs. */
+    /** Removes this phone's copy of the open room transcript; the room itself is never stored. */
     public synchronized void clearRoom(String roomId) {
         ArrayList<MessageRecord> remaining = new ArrayList<MessageRecord>();
         for (MessageRecord message : messages) {
@@ -943,7 +764,6 @@ public final class LocalStore {
         save();
     }
 
-    /** Bounds the receipts map so a long session cannot grow it without limit. */
     private void capAcknowledgements() {
         while (acknowledgements.size() > MAX_PENDING_ACKS) {
             Iterator<String> keys = acknowledgements.keySet().iterator();
@@ -990,7 +810,10 @@ public final class LocalStore {
         return envelopes.containsKey(envelope.messageIdHex());
     }
 
-    /** Evicts oldest first, whether the queue crossed its item limit or its byte limit. */
+    /**
+     * Evicts oldest first, whether the queue crossed its item limit or its byte limit. The wire is
+     * what the sender signed and the hop count travels beside it, so the queue is keyed by message id.
+     */
     private boolean capEnvelopes() {
         boolean changed = false;
         long bytes = 0L;
@@ -1030,26 +853,6 @@ public final class LocalStore {
         messages.addAll(kept);
     }
 
-    private void pruneProfiles() {
-        if (profiles.size() <= HistoryMerge.MAX_PROFILES) {
-            return;
-        }
-        // Oldest first. Profiles whose conversation is still on screen are dropped last, because
-        // dropping one would lose the public key needed to send another message to that peer — and
-        // a name it signed, which nobody else can vouch for.
-        LinkedHashSet<String> withConversation = new LinkedHashSet<String>();
-        for (MessageRecord message : messages) {
-            if (message.peerId() != null) {
-                withConversation.add(message.peerId());
-            }
-        }
-        List<String> forget = HistoryMerge.profilesToForget(profiles, HistoryMerge.MAX_PROFILES,
-                withConversation);
-        for (String id : forget) {
-            profiles.remove(id);
-        }
-    }
-
     private void load() {
         String stored = preferences.getString(BLOB, null);
         if (stored == null) {
@@ -1068,8 +871,7 @@ public final class LocalStore {
             JSONArray profileArray = root.optJSONArray("profiles");
             if (profileArray != null) {
                 for (int i = 0; i < profileArray.length(); i++) {
-                    PeerProfile profile = restoreProfile(profileArray.getJSONObject(i));
-                    profiles.put(profile.identityHash(), profile);
+                    profiles.add(restoreProfile(profileArray.getJSONObject(i)));
                 }
             }
             JSONArray messageArray = root.optJSONArray("messages");
@@ -1099,51 +901,19 @@ public final class LocalStore {
             JSONArray broadcastArray = root.optJSONArray("broadcasts");
             if (broadcastArray != null) {
                 for (int i = 0; i < broadcastArray.length(); i++) {
-                    JSONObject item = broadcastArray.getJSONObject(i);
                     try {
-                        RoomLine line = RoomLine.decode(item.getString("line"));
-                        broadcasts.put(line.messageId(),
-                                new Held(line.encode(), item.optLong("at", 0L)));
+                        JSONObject item = broadcastArray.getJSONObject(i);
+                        broadcasts.put(item.getString("line"),
+                                new Held(item.getString("line"), item.optLong("at", 0L)));
                     } catch (IllegalArgumentException ignored) {
                         // A line that no longer parses is a line that could never have been read.
                     }
                 }
             }
-            myProfile = root.optString("myProfile", "");
-            myProfileAtMillis = root.optLong("myProfileAt", 0L);
-            JSONArray photoArray = root.optJSONArray("photos");
-            if (photoArray != null) {
-                for (int i = 0; i < photoArray.length(); i++) {
-                    JSONObject item = photoArray.getJSONObject(i);
-                    try {
-                        photos.restore(item.getString("d"), item.optInt("n", 0),
-                                item.optLong("at", 0L),
-                                item.optLong("used", item.optLong("at", 0L)));
-                    } catch (IllegalArgumentException corrupt) {
-                        // A row that cannot be read is a photo whose file may still be on disk; the sheet
-                        // simply does not offer it, and a fresh request brings it back.
-                    }
-                }
-            }
-            JSONArray groupArray = root.optJSONArray("affinity");
-            if (groupArray != null) {
-                for (int i = 0; i < groupArray.length(); i++) {
-                    JSONObject item = groupArray.getJSONObject(i);
-                    try {
-                        ArrayList<String> members = new ArrayList<String>();
-                        JSONArray memberArray = item.optJSONArray("members");
-                        if (memberArray != null) {
-                            for (int m = 0; m < memberArray.length(); m++) {
-                                members.add(memberArray.getString(m));
-                            }
-                        }
-                        AffinityGroup group = AffinityGroup.create(item.getString("id"),
-                                item.optString("name", "Group"), members, item.optLong("at", 0L));
-                        groups.put(group.id(), group);
-                    } catch (IllegalArgumentException corrupt) {
-                        // A group that no longer parses is a group whose members cannot be trusted to be
-                        // the ones it named, so it is dropped rather than half-restored.
-                    }
+            JSONArray acceptingArray = root.optJSONArray("accepting");
+            if (acceptingArray != null) {
+                for (int i = 0; i < acceptingArray.length(); i++) {
+                    accepting.add(acceptingArray.getString(i));
                 }
             }
             JSONArray blockedArray = root.optJSONArray("blocked");
@@ -1152,48 +922,8 @@ public final class LocalStore {
                     blockedIds.add(blockedArray.getString(i));
                 }
             }
-            JSONObject hiddenObject = root.optJSONObject("hidden");
-            if (hiddenObject != null) {
-                Iterator<String> roomIds = hiddenObject.keys();
-                while (roomIds.hasNext()) {
-                    String roomId = roomIds.next();
-                    JSONArray ids = hiddenObject.optJSONArray(roomId);
-                    if (ids == null) {
-                        continue;
-                    }
-                    LinkedHashSet<String> members = new LinkedHashSet<String>();
-                    for (int i = 0; i < ids.length(); i++) {
-                        members.add(ids.getString(i));
-                    }
-                    if (!members.isEmpty()) {
-                        hidden.put(roomId, members);
-                    }
-                }
-            }
-            JSONArray inviteArray = root.optJSONArray("invites");
-            if (inviteArray != null) {
-                for (int i = 0; i < inviteArray.length(); i++) {
-                    JSONObject item = inviteArray.getJSONObject(i);
-                    inviteTimes.put(item.getString("room") + "|" + item.getString("peer"),
-                            Long.valueOf(item.optLong("at")));
-                }
-            }
-            JSONArray roomArray = root.optJSONArray("rooms");
-            if (roomArray != null) {
-                for (int i = 0; i < roomArray.length(); i++) {
-                    RoomRecord record = restoreRoom(roomArray.getJSONObject(i));
-                    if (record != null) {
-                        rooms.put(record.id(), record);
-                    }
-                }
-            }
         } catch (Exception failure) {
             throw new IllegalStateException("Sidle's encrypted local state is unreadable", failure);
-        }
-        if (capEnvelopes() | capBroadcasts()) {
-            // State written by an older build may exceed today's limits. Persist the same bounded
-            // snapshot immediately rather than redoing the eviction after every launch.
-            save();
         }
     }
 
@@ -1210,7 +940,7 @@ public final class LocalStore {
         root.put("interests", interestArray);
 
         JSONArray profileArray = new JSONArray();
-        for (PeerProfile profile : profiles.values()) {
+        for (PeerProfile profile : profiles) {
             JSONObject item = new JSONObject();
             item.put("id", profile.identityHash());
             if (profile.hasPublicKey()) {
@@ -1225,14 +955,6 @@ public final class LocalStore {
             item.put("seen", profile.lastSeenMillis());
             item.put("bucket", profile.distanceBucket());
             item.put("direct", profile.direct());
-            if (!profile.username().isEmpty()) {
-                item.put("name", profile.username());
-                item.put("pat", profile.profileAtMillis());
-
-                if (!profile.photoDigest().isEmpty()) {
-                    item.put("photo", profile.photoDigest());
-                }
-            }
             profileArray.put(item);
         }
         root.put("profiles", profileArray);
@@ -1245,7 +967,6 @@ public final class LocalStore {
             item.put("dir", message.direction());
             item.put("text", message.text());
             item.put("at", message.createdAtMillis());
-            item.put("state", message.state());
             if (message.inRoom()) {
                 item.put("room", message.roomId());
             }
@@ -1254,23 +975,19 @@ public final class LocalStore {
         root.put("messages", messageArray);
 
         JSONArray envelopeArray = new JSONArray();
-        for (String wire : envelopes.values()) {
-            envelopeArray.put(wire);
+        for (String stored : envelopes.values()) {
+            envelopeArray.put(stored);
         }
         root.put("envelopes", envelopeArray);
 
         JSONArray broadcastArray = new JSONArray();
-        for (Map.Entry<String, Held> entry : broadcasts.entrySet()) {
+        for (Held held : broadcasts.values()) {
             JSONObject item = new JSONObject();
-            item.put("line", entry.getValue().line);
-            item.put("at", entry.getValue().offerAtMillis);
+            item.put("line", held.line);
+            item.put("at", held.offerAtMillis);
             broadcastArray.put(item);
         }
         root.put("broadcasts", broadcastArray);
-        if (!myProfile.isEmpty()) {
-            root.put("myProfile", myProfile);
-            root.put("myProfileAt", myProfileAtMillis);
-        }
 
         JSONArray seenArray = new JSONArray();
         for (String id : seenEnvelopeIds) {
@@ -1278,82 +995,18 @@ public final class LocalStore {
         }
         root.put("seen", seenArray);
 
-        JSONArray roomArray = new JSONArray();
-        for (RoomRecord record : rooms.values()) {
-            JSONObject item = new JSONObject();
-            item.put("id", record.id());
-            item.put("name", record.title());
-            item.put("at", record.createdAtMillis());
-            item.put("named", record.namedAtMillis());
-            item.put("by", record.invitedBy());
-            // The kind is written down because it is what decides whether the room is sealed at all.
-            // Guessing it from the member count is how a room of five was mistaken for a private chat.
-            item.put("kind", record.chat().kind().name());
-            JSONArray memberArray = new JSONArray();
-            putMembers(memberArray, record.joinedIds(), GroupChat.Membership.JOINED);
-            putMembers(memberArray, record.invitedIds(), GroupChat.Membership.INVITED);
-            putMembers(memberArray, record.departedIds(), GroupChat.Membership.LEFT);
-            item.put("members", memberArray);
-            roomArray.put(item);
+
+        JSONArray acceptingArray = new JSONArray();
+        for (String peerId : accepting) {
+            acceptingArray.put(peerId);
         }
-        root.put("rooms", roomArray);
+        root.put("accepting", acceptingArray);
 
         JSONArray blockedArray = new JSONArray();
         for (String id : blockedIds) {
             blockedArray.put(id);
         }
         root.put("blocked", blockedArray);
-
-        JSONObject hiddenObject = new JSONObject();
-        for (Map.Entry<String, LinkedHashSet<String>> entry : hidden.entrySet()) {
-            JSONArray ids = new JSONArray();
-            for (String id : entry.getValue()) {
-                ids.put(id);
-            }
-            hiddenObject.put(entry.getKey(), ids);
-        }
-        root.put("hidden", hiddenObject);
-
-        JSONArray inviteArray = new JSONArray();
-        for (Map.Entry<String, Long> entry : inviteTimes.entrySet()) {
-            String key = entry.getKey();
-            int split = key.indexOf('|');
-            if (split <= 0) {
-                continue;
-            }
-            JSONObject item = new JSONObject();
-            item.put("room", key.substring(0, split));
-            item.put("peer", key.substring(split + 1));
-            item.put("at", entry.getValue().longValue());
-            inviteArray.put(item);
-        }
-        root.put("invites", inviteArray);
-
-        JSONArray photoArray = new JSONArray();
-        for (PhotoIndex.Entry entry : photos.entries()) {
-            JSONObject item = new JSONObject();
-            item.put("d", entry.digest());
-            item.put("n", entry.byteLength());
-            item.put("at", entry.storedAtMillis());
-            item.put("used", entry.lastUsedMillis());
-            photoArray.put(item);
-        }
-        root.put("photos", photoArray);
-
-        JSONArray groupArray = new JSONArray();
-        for (AffinityGroup group : groups.values()) {
-            JSONObject item = new JSONObject();
-            item.put("id", group.id());
-            item.put("name", group.name());
-            JSONArray members = new JSONArray();
-            for (String member : group.memberList()) {
-                members.put(member);
-            }
-            item.put("members", members);
-            item.put("at", group.createdAtMillis());
-            groupArray.put(item);
-        }
-        root.put("affinity", groupArray);
 
         return root;
     }
@@ -1395,9 +1048,9 @@ public final class LocalStore {
      * Merges a backup into this phone's store and leaves everything already here alone.
      *
      * <p>Restoring is a union, not a replacement: a message that is already stored keeps its delivery
-     * state, a room that exists keeps its current name and roster, and a profile keeps the public key
-     * this phone learned by itself. Restore therefore can never make a phone forget a key, and restoring
-     * the same file twice changes nothing.
+     * state, a profile keeps the public key this phone learned by itself, and a peer this phone has
+     * not accepted stays unaccepted. Restore therefore can never make a phone forget a key, and
+     * restoring the same file twice changes nothing.
      */
     public synchronized String importJson(String text) {
         if (text == null || text.trim().isEmpty()) {
@@ -1410,13 +1063,12 @@ public final class LocalStore {
             }
             int addedProfiles = 0;
             int addedMessages = 0;
-            int addedRooms = 0;
             JSONArray profileArray = root.optJSONArray("profiles");
             if (profileArray != null) {
                 for (int i = 0; i < profileArray.length(); i++) {
                     PeerProfile profile = restoreProfile(profileArray.getJSONObject(i));
-                    if (!profiles.containsKey(profile.identityHash())) {
-                        profiles.put(profile.identityHash(), profile);
+                    if (!profiles.contains(profile.identityHash())) {
+                        profiles.add(profile);
                         addedProfiles++;
                     }
                 }
@@ -1435,21 +1087,16 @@ public final class LocalStore {
                 messages.clear();
                 messages.addAll(merged);
             }
-            JSONArray roomArray = root.optJSONArray("rooms");
-            if (roomArray != null) {
-                for (int i = 0; i < roomArray.length(); i++) {
-                    RoomRecord record = restoreRoom(roomArray.getJSONObject(i));
-                    if (record != null && !rooms.containsKey(record.id())) {
-                        rooms.put(record.id(), record);
-                        addedRooms++;
-                    }
+            JSONArray acceptingArray = root.optJSONArray("accepting");
+            if (acceptingArray != null) {
+                for (int i = 0; i < acceptingArray.length(); i++) {
+                    accepting.add(acceptingArray.getString(i));
                 }
             }
             sortMessages();
             trimMessages();
             save();
-            return addedMessages + " messages, " + addedRooms + " rooms, " + addedProfiles
-                    + " peers restored";
+            return addedMessages + " messages and " + addedProfiles + " peers restored";
         } catch (JSONException malformed) {
             throw new IllegalStateException("That file is not a Sidle backup", malformed);
         }
@@ -1476,141 +1123,105 @@ public final class LocalStore {
             }
         }
         return new PeerProfile(id, key, peerInterests, item.optLong("obs"), item.optLong("seen"),
-                item.optInt("bucket", 2), item.optBoolean("direct", false),
-                item.optString("name", ""), item.optString("photo", ""),
-                item.optLong("pat", 0L));
+                item.optInt("bucket", 2), item.optBoolean("direct", false));
     }
 
     private static MessageRecord restoreMessage(JSONObject item) throws JSONException {
         return new MessageRecord(item.getString("id"), item.getString("peer"),
                 item.getString("dir"), item.getString("text"), item.getLong("at"),
-                item.getString("state"), item.optString("room", ""));
+                item.optString("room", ""));
     }
 
-    /** Package-private so a test can prove a stored blob comes back as the same kind of conversation. */
-    static RoomRecord restoreRoom(JSONObject item) throws JSONException {
-        Map<Identity, GroupChat.Membership> members =
-                new LinkedHashMap<Identity, GroupChat.Membership>();
-        JSONArray memberArray = item.optJSONArray("members");
-        if (memberArray != null) {
-            for (int j = 0; j < memberArray.length(); j++) {
-                JSONObject member = memberArray.getJSONObject(j);
-                members.put(Identity.fromIdentityHash(member.getString("id")),
-                        GroupChat.Membership.valueOf(member.getString("state")));
-            }
+    private static String wireOf(String stored) {
+        int bar = stored.indexOf('|');
+        if (bar <= 0) {
+            throw new IllegalArgumentException("no hop count");
         }
-        if (members.isEmpty()) {
-            return null;
-        }
-        // The kind is stored, never inferred: a room of two is a room, and a private chat is the
-        // only sealed conversation there is.
-        return RoomRecord.restore(item.getString("id"), item.optString("name", "Room"),
-                item.getString("kind"),
-                item.optLong("at"), item.optLong("named", item.optLong("at")),
-                item.optString("by", ""), members);
+        return stored.substring(bar + 1);
     }
 
-    /**
-     * What came out of one frame. Exactly one of {@link #message} and {@link #frame} is set, and
-     * both are null when nothing new arrived.
-     */
+    private static int ttlOf(String stored) {
+        int bar = stored.indexOf('|');
+        if (bar <= 0) {
+            throw new IllegalArgumentException("no hop count");
+        }
+        return Integer.parseInt(stored.substring(0, bar));
+    }
+
+    /** What came out of one frame. Exactly one of {@link #message} and {@link #dropped} is set. */
     public static final class Received {
         public static final int DUPLICATE = 0;
         public static final int RELAYED = 1;
         public static final int MESSAGE = 2;
-        public static final int FRAME = 3;
-        public static final int BLOCKED = 4;
-        /** A signed statement of a peer's own name: checked by the controller, not by storage. */
-        public static final int PROFILE = 5;
-        /** A photo request, or one piece of a photo: still on the wire form, for the controller. */
-        public static final int PHOTO = 6;
+        public static final int BLOCKED = 3;
         /** An author whose key this phone does not hold, so a room line from it cannot be checked. */
-        public static final int STRANGER = 7;
+        public static final int STRANGER = 4;
         /** A room line whose signature does not match its words, refused and never passed on. */
-        public static final int FORGED = 8;
-        /** A room line for a conversation this phone is not in: carried when possible, not read. */
-        public static final int FOREIGN = 9;
+        public static final int FORGED = 5;
+        /** A room line for the open room this phone shares: carried when possible, not read. */
+        public static final int FOREIGN = 6;
+        /** A private message this phone chose not to keep because it had not accepted the sender. */
+        public static final int CONVERSATION_DROPPED = 7;
 
         public final int kind;
         public final String senderId;
         public final MessageRecord message;
-        public final RoomFrame frame;
-        /** Set for {@link #PROFILE}: the frame text, with its signature still attached. */
-        public final String profileText;
-        /** Set for {@link #PHOTO}: a request or a piece, still encoded as it travelled. */
-        public final String photoText;
         /** Whether this phone actually queued a copy for another hop. */
         public final boolean carried;
 
-        private Received(int kind, String senderId, MessageRecord message, RoomFrame frame,
-                String profileText, String photoText, boolean carried) {
+        private Received(int kind, String senderId, MessageRecord message, boolean carried) {
             this.kind = kind;
             this.senderId = senderId;
             this.message = message;
-            this.frame = frame;
-            this.profileText = profileText;
-            this.photoText = photoText;
             this.carried = carried;
         }
 
         private static Received result(int kind, String senderId, MessageRecord message,
-                RoomFrame frame, String profileText, String photoText) {
-            return new Received(kind, senderId, message, frame, profileText, photoText, false);
+                boolean carried) {
+            return new Received(kind, senderId, message, carried);
         }
 
         static Received duplicate(String senderId) {
-            return result(DUPLICATE, senderId, null, null, null, null);
+            return result(DUPLICATE, senderId, null, false);
         }
 
         static Received relayed(String senderId, boolean carried) {
-            return new Received(RELAYED, senderId, null, null, null, null, carried);
+            return result(RELAYED, senderId, null, carried);
         }
 
         static Received message(String senderId, MessageRecord message) {
-            return result(MESSAGE, senderId, message, null, null, null);
+            return result(MESSAGE, senderId, message, false);
         }
 
         static Received blocked(String senderId) {
-            return result(BLOCKED, senderId, null, null, null, null);
-        }
-
-        static Received frame(String senderId, RoomFrame frame) {
-            return result(FRAME, senderId, null, frame, null, null);
-        }
-
-        static Received profile(String senderId, String profileText) {
-            return result(PROFILE, senderId, null, null, profileText, null);
-        }
-
-        static Received photo(String senderId, String photoText) {
-            return result(PHOTO, senderId, null, null, null, photoText);
+            return result(BLOCKED, senderId, null, false);
         }
 
         static Received stranger(String senderId, boolean carried) {
-            return new Received(STRANGER, senderId, null, null, null, null, carried);
+            return result(STRANGER, senderId, null, carried);
         }
 
         static Received forged(String senderId) {
-            return result(FORGED, senderId, null, null, null, null);
+            return result(FORGED, senderId, null, false);
         }
 
         static Received foreign(String senderId, boolean carried) {
-            return new Received(FOREIGN, senderId, null, null, null, null, carried);
+            return result(FOREIGN, senderId, null, carried);
+        }
+
+        static Received conversationDropped(String senderId) {
+            return result(CONVERSATION_DROPPED, senderId, null, false);
         }
 
         /** True when something new and addressed to this phone was stored or handed on. */
         public boolean isNew() {
-            return kind == MESSAGE || kind == FRAME || kind == PROFILE || kind == PHOTO;
+            return kind == MESSAGE;
         }
-    }
 
-    private static void putMembers(JSONArray array, List<String> ids,
-            GroupChat.Membership state) throws JSONException {
-        for (String id : ids) {
-            JSONObject member = new JSONObject();
-            member.put("id", id);
-            member.put("state", state.name());
-            array.put(member);
+        /** True when the sender's words were heard but not kept, because this phone had not
+         * accepted a private chat with them. */
+        public boolean isConversationDropped() {
+            return kind == CONVERSATION_DROPPED;
         }
     }
 
@@ -1622,46 +1233,6 @@ public final class LocalStore {
         Offer(Envelope envelope, int ttlRemaining) {
             this.envelope = envelope;
             this.ttlRemaining = ttlRemaining;
-        }
-    }
-
-    /** The forwards left in a stored copy, which is written as "<count>|<wire>". */
-    private static int ttlOf(String stored) {
-        int bar = stored.indexOf('|');
-        if (bar <= 0) {
-            throw new IllegalArgumentException("no hop count");
-        }
-        return Integer.parseInt(stored.substring(0, bar));
-    }
-
-    /** The envelope wire inside a stored copy, without the hop count in front of it. */
-    private static String wireOf(String stored) {
-        int bar = stored.indexOf('|');
-        if (bar <= 0) {
-            throw new IllegalArgumentException("no hop count");
-        }
-        return stored.substring(bar + 1);
-    }
-
-    /** A room line this phone still owes the air, and the instant it may offer it again. */
-    private static final class Held {
-        private final String line;
-        private final long offerAtMillis;
-
-        Held(String line, long offerAtMillis) {
-            this.line = line;
-            this.offerAtMillis = offerAtMillis;
-        }
-    }
-
-    /** One receipt this phone owes a sender, signed once and repeated until it expires. */
-    private static final class PendingAck {
-        private final String frame;
-        private final long firstSeenMillis;
-
-        PendingAck(String frame, long firstSeenMillis) {
-            this.frame = frame;
-            this.firstSeenMillis = firstSeenMillis;
         }
     }
 }

@@ -3,7 +3,6 @@ package com.sidle.protocol.test;
 import com.sidle.protocol.core.GroupChat;
 import com.sidle.protocol.core.GroupId;
 import com.sidle.protocol.core.Identity;
-import com.sidle.protocol.core.InviteLedger;
 import com.sidle.protocol.core.Presence;
 import com.sidle.protocol.core.RangeWatch;
 import com.sidle.protocol.core.VisibilityRules;
@@ -12,8 +11,11 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Group model regressions: identifiers, the two kinds of room, consent and revocation, invite dedupe,
- * the range rule, membership, and local block/hide rules.
+ * Group model regressions: identifiers, the open room, the range rule, and local block/hide rules.
+ *
+ * <p>There is one room, and it is the open room. Private conversations are peer-to-peer on the wire
+ * with no room of their own, so this suite only covers the open room's membership (which is proximity,
+ * never agreement) and the visibility rules that filter it.
  */
 public final class GroupModelTests {
     private static final long T0 = 1_700_000_000_000L;
@@ -24,9 +26,7 @@ public final class GroupModelTests {
     public static void register() {
         groupIdTests();
         broadcastRoomTests();
-        privateRoomTests();
         rangeWatchTests();
-        inviteLedgerTests();
         visibilityTests();
     }
 
@@ -75,30 +75,6 @@ public final class GroupModelTests {
                         final GroupChat room = GroupChat.broadcastRoom(room(), me);
                         Harness.assertEquals(GroupChat.BROADCAST_NAME, room.name());
                         Harness.assertTrue(room.isOpen());
-                        Harness.assertEquals(GroupChat.Kind.BROADCAST, room.kind());
-                        expectIllegalState(new Runnable() {
-                            public void run() {
-                                room.withName(me, "Our room");
-                            }
-                        });
-                    }
-                });
-        Harness.test("the open room takes no invites and cannot be left, because range decides",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        final Identity me = who("me");
-                        final GroupChat room = GroupChat.broadcastRoom(room(), me);
-                        final Identity stranger = who("stranger");
-                        expectIllegalState(new Runnable() {
-                            public void run() {
-                                room.withInvite(stranger);
-                            }
-                        });
-                        expectIllegalState(new Runnable() {
-                            public void run() {
-                                room.withLeave(me);
-                            }
-                        });
                     }
                 });
         Harness.test("a peer who becomes reachable is simply in the open room, no consent needed",
@@ -113,157 +89,32 @@ public final class GroupModelTests {
                                 room.broadcastAudience(me, VisibilityRules.none()));
                     }
                 });
-        Harness.test("a rename attempt cannot change the open room's id, name or membership",
+        Harness.test("the broadcast audience excludes the sender and blocked peers",
                 new Harness.CheckedRunnable() {
                     public void run() {
                         Identity me = who("me");
-                        GroupChat room = GroupChat.broadcastRoom(room(), me);
-                        try {
-                            room.withName(me, "Renamed");
-                        } catch (IllegalStateException expected) {
-                            Harness.assertEquals(GroupId.fromSeed("room-seed"), room.id());
-                            Harness.assertEquals(GroupChat.BROADCAST_NAME, room.name());
-                            return;
-                        }
-                        throw new AssertionError("The open room accepted a rename");
+                        Identity near = who("near");
+                        Identity blocked = who("blocked");
+                        Identity blocked2 = who("blocked2");
+                        GroupChat room = GroupChat.broadcastRoom(room(), me)
+                                .withJoin(near).withJoin(blocked).withJoin(blocked2);
+                        Harness.assertEquals(3,
+                                room.broadcastAudience(me, VisibilityRules.none()).size());
+                        List<Identity> filtered = room.broadcastAudience(
+                                me, VisibilityRules.none().withBlocked(near).withBlocked(blocked));
+                        Harness.assertEquals(Collections.singletonList(blocked2), filtered);
                     }
                 });
-    }
-
-    private static void privateRoomTests() {
-        Harness.test("an accepted member may rename a private room and the id never changes",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity founder = who("founder");
-                        GroupChat chat = GroupChat.createPrivate(room(), "Trail crew", founder);
-                        Harness.assertFalse(chat.isOpen());
-                        Harness.assertEquals(GroupChat.Kind.PRIVATE, chat.kind());
-                        GroupChat renamed = chat.withName(founder, "  Summit run  ");
-                        Harness.assertEquals("Summit run", renamed.name());
-                        Harness.assertEquals(chat.id(), renamed.id());
-                        Harness.assertEquals(1, renamed.joinedCount());
-                    }
-                });
-        Harness.test("an invitee who has not accepted cannot rename, and neither can a departed member",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        final Identity founder = who("founder");
-                        final Identity guest = who("guest");
-                        final GroupChat chat = GroupChat.createPrivate(room(), "Room", founder)
-                                .withInvite(guest);
-                        expectIllegalState(new Runnable() {
-                            public void run() {
-                                chat.withName(guest, "Mine now");
-                            }
-                        });
-                        final GroupChat joined = chat.withJoin(guest).withLeave(guest);
-                        expectIllegalState(new Runnable() {
-                            public void run() {
-                                joined.withName(guest, "Mine still");
-                            }
-                        });
-                        Harness.assertEquals("Room", joined.withName(founder, "Room").name());
-                    }
-                });
-        Harness.test("invites are one deep, so duplicates dedupe", new Harness.CheckedRunnable() {
-            public void run() {
-                Identity founder = who("founder");
-                Identity guest = who("guest");
-                GroupChat chat = GroupChat.createPrivate(room(), "Room", founder)
-                        .withInvite(guest).withInvite(guest).withInvite(guest);
-                Harness.assertTrue(chat.isInvited(guest));
-                Harness.assertFalse(chat.isMember(guest));
-                Harness.assertEquals(1, chat.invited().size());
-                Harness.assertEquals(1, chat.joinedCount());
-            }
-        });
-        Harness.test("whoever agrees joins; revocation leaves the others in place with history",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity founder = who("founder");
-                        Identity guest = who("guest");
-                        Identity third = who("third");
-                        GroupChat chat = GroupChat.createPrivate(room(), "Room", founder)
-                                .withInvite(guest).withInvite(third)
-                                .withJoin(guest).withJoin(third);
-                        Harness.assertEquals(3, chat.joinedCount());
-                        GroupChat afterLeave = chat.withLeave(third);
-                        Harness.assertEquals(GroupChat.Membership.LEFT, afterLeave.membershipOf(third));
-                        Harness.assertEquals(2, afterLeave.joinedCount());
-                        Harness.assertEquals(1, afterLeave.departed().size());
-                        Harness.assertEquals(Collections.singletonList(guest),
-                                afterLeave.broadcastAudience(founder, VisibilityRules.none()));
-                        Harness.assertEquals("Room", afterLeave.name());
-                    }
-                });
-        Harness.test("a departed member needs a fresh invite to rejoin, and can then rejoin",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity founder = who("founder");
-                        final Identity guest = who("guest");
-                        final GroupChat chat = GroupChat.createPrivate(room(), "Room", founder)
-                                .withInvite(guest).withJoin(guest).withLeave(guest);
-                        expectIllegalState(new Runnable() {
-                            public void run() {
-                                chat.withJoin(guest);
-                            }
-                        });
-                        GroupChat reinvited = chat.withInvite(guest);
-                        Harness.assertTrue(reinvited.isInvited(guest));
-                        Harness.assertTrue(reinvited.withJoin(guest).isMember(guest));
-                    }
-                });
-        Harness.test("being out of range changes no membership: the room keeps the member",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        Identity founder = who("founder");
-                        Identity wanderer = who("wanderer");
-                        GroupChat chat = GroupChat.createPrivate(room(), "Room", founder)
-                                .withInvite(wanderer).withJoin(wanderer);
-                        RangeWatch watch = RangeWatch.empty()
-                                .withContact(wanderer, T0);
-                        Harness.assertFalse(watch.isReachable(wanderer, T0 + 600_000L));
-                        Harness.assertTrue(chat.isMember(wanderer));
-                        Harness.assertEquals(2, chat.joinedCount());
-                    }
-                });
-        Harness.test("the broadcast audience is the accepted room minus the sender and blocked peers",
+        Harness.test("a peer already counted stays counted on a repeat join, never duplicated",
                 new Harness.CheckedRunnable() {
                     public void run() {
                         Identity me = who("me");
-                        Identity friend = who("friend");
-                        Identity blocker = who("blocker");
-                        GroupChat chat = GroupChat.createPrivate(room(), "Room", me)
-                                .withInvite(friend).withJoin(friend)
-                                .withInvite(blocker).withJoin(blocker);
-                        Harness.assertEquals(2,
-                                chat.broadcastAudience(me, VisibilityRules.none()).size());
-                        List<Identity> filtered =
-                                chat.broadcastAudience(me, VisibilityRules.none().withBlocked(friend));
-                        Harness.assertEquals(Collections.singletonList(blocker), filtered);
+                        Identity peer = who("peer");
+                        GroupChat room = GroupChat.broadcastRoom(room(), me)
+                                .withJoin(peer).withJoin(peer);
+                        Harness.assertEquals(2, room.joinedCount());
                     }
                 });
-        Harness.test("a bad room name is refused", new Harness.CheckedRunnable() {
-            public void run() {
-                final Identity founder = who("founder");
-                final GroupChat chat = GroupChat.createPrivate(room(), "Room", founder);
-                expectIllegalArgument(new Runnable() {
-                    public void run() {
-                        chat.withName(founder, "   ");
-                    }
-                });
-                StringBuilder longName = new StringBuilder();
-                for (int i = 0; i < GroupChat.MAX_NAME_LENGTH + 1; i++) {
-                    longName.append('x');
-                }
-                final String tooLong = longName.toString();
-                expectIllegalArgument(new Runnable() {
-                    public void run() {
-                        chat.withName(founder, tooLong);
-                    }
-                });
-            }
-        });
     }
 
     private static void rangeWatchTests() {
@@ -338,46 +189,6 @@ public final class GroupModelTests {
                         watch.presenceOf(peer, T0 + 10_000L).sinceMillis());
             }
         });
-    }
-
-    private static void inviteLedgerTests() {
-        Harness.test("a duplicate invite is dropped while the first is unanswered",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        GroupId group = room();
-                        Identity guest = who("guest");
-                        InviteLedger ledger = InviteLedger.empty().withInvite(group, guest, T0);
-                        Harness.assertTrue(ledger.isPending(group, guest, T0 + 1_000L));
-                        Harness.assertEquals(ledger, ledger.withInvite(group, guest, T0 + 1_000L));
-                        Harness.assertEquals(1, ledger.pendingCount(T0 + 1_000L));
-                    }
-                });
-        Harness.test("an unanswered invite expires so a genuinely lost invite can be retried",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        GroupId group = room();
-                        Identity guest = who("guest");
-                        InviteLedger ledger = InviteLedger.empty().withInvite(group, guest, T0);
-                        long expired = T0 + InviteLedger.PENDING_TTL_MS;
-                        Harness.assertFalse(ledger.isPending(group, guest, expired));
-                        Harness.assertEquals(0, ledger.pendingCount(expired));
-                        Harness.assertEquals(1,
-                                ledger.withInvite(group, guest, expired).pendingCount(expired));
-                    }
-                });
-        Harness.test("joining or revoking clears the outstanding invite, and so does the whole room",
-                new Harness.CheckedRunnable() {
-                    public void run() {
-                        GroupId group = room();
-                        Identity guest = who("guest");
-                        Identity other = who("other");
-                        InviteLedger ledger = InviteLedger.empty()
-                                .withInvite(group, guest, T0)
-                                .withInvite(group, other, T0);
-                        Harness.assertFalse(ledger.without(group, guest).isPending(group, guest, T0));
-                        Harness.assertEquals(0, ledger.withoutGroup(group).pendingCount(T0));
-                    }
-                });
     }
 
     private static void visibilityTests() {
