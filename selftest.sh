@@ -5,9 +5,9 @@
 #   ./selftest.sh emulator-5562   # a named one
 #
 # The debug build carries a hidden activity that runs the checks needing a real Android runtime:
-# the keystore signing and later unwrapping, a camera JPEG becoming a portrait, current local state
-# surviving an encrypted save and reload, and two controllers in one process talking through a radio
-# that never touches Bluetooth. Nothing here is in the release APK.
+# the keystore signing and later unwrapping, current local state surviving an encrypted save and
+# reload, and two controllers in one process talking through a radio that never touches Bluetooth.
+# Nothing here is in the release APK.
 #
 # Exit status is 0 only when every check passed. The output contract is on the app's own log tag,
 # so this never has to scrape a UI.

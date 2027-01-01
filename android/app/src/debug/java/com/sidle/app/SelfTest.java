@@ -1,11 +1,9 @@
 package com.sidle.app;
 
 import android.content.Context;
-import android.graphics.BitmapFactory;
 import android.util.Log;
 
 import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.PhotoMeta;
 import com.sidle.protocol.core.Time;
 
 import java.io.ByteArrayOutputStream;
@@ -14,7 +12,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -22,15 +19,19 @@ import java.util.List;
  * The checks that need a real Android runtime, run on the phone itself.
  *
  * <p>Three things could never be proved by the portable suite: that the keystore signs and later
- * unwraps, that a real camera JPEG becomes a portrait this mesh will carry, and that current local
- * state survives an encrypted save and reload. Those need {@code AndroidKeyStore},
- * {@code BitmapFactory} and {@code SharedPreferences}, so they run here, on a device or an emulator,
- * driven by {@code selftest.sh}.
+ * unwraps, that current local state survives an encrypted save and reload, and that a room line
+ * reaches another phone. Those need {@code AndroidKeyStore}, {@code SharedPreferences} and a
+ * {@link Context}, so they run here, on a device or an emulator, driven by {@code selftest.sh}.
  *
  * <p>The two-phone flows are here for the same reason: a controller needs a {@link Context}, a
  * keystore and a store, so two of them in one process is the closest thing to two handsets that
  * exists without two handsets. They talk through {@link LoopbackRadio}, which is a radio with
  * everything except the distance.
+ *
+ * <p>A peer's name and face are the same on every phone: they derive from that peer's own key, so
+ * there is nothing to publish or to ask for. The two-phone checks that survive test the ones the
+ * old per-peer signed frames used to guard — that a name is answered, a room is joined, and a sealed
+ * message reaches only the one phone it was for.
  *
  * <p>Output is the contract: one {@code SELFTEST ok <name>} per pass, one
  * {@code SELFTEST FAIL <name>: <why>} per failure, a final {@code SELFTEST PASS n/n} or
@@ -65,18 +66,6 @@ public final class SelfTest {
                 test.keystore();
             }
         });
-        test.run("photo-becomes-a-portrait", new Case() {
-            @Override
-            public void run() throws Exception {
-                test.portrait();
-            }
-        });
-        test.run("photo-oversize-and-rubbish", new Case() {
-            @Override
-            public void run() throws Exception {
-                test.photoCaps();
-            }
-        });
         test.run("store-round-trip-per-phone", new Case() {
             @Override
             public void run() throws Exception {
@@ -87,12 +76,6 @@ public final class SelfTest {
             @Override
             public void run() throws Exception {
                 test.nameBetweenTwoPhones();
-            }
-        });
-        test.run("two-phones-photo-waits-for-yes", new Case() {
-            @Override
-            public void run() throws Exception {
-                test.photoBetweenTwoPhones();
             }
         });
         test.run("two-phones-join-a-room-without-asking", new Case() {
@@ -158,41 +141,6 @@ public final class SelfTest {
                 "one changed byte breaks the signature");
     }
 
-    private void portrait() throws Exception {
-        byte[] original = asset("portrait-exif6.jpg");
-        byte[] jpeg = PhotoFiles.transcode(original);
-        check(jpeg != null, "a real camera JPEG transcodes");
-        PhotoMeta meta = PhotoMeta.inspect(jpeg);
-        check(meta.longEdge() <= PhotoMeta.MAX_LONG_EDGE,
-                "the long edge is at most " + PhotoMeta.MAX_LONG_EDGE + " px");
-        check(jpeg.length <= PhotoMeta.MAX_BYTES,
-                "the file is at most " + PhotoMeta.MAX_BYTES + " bytes");
-        BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
-        check(bounds.outWidth > 0 && bounds.outHeight > 0, "the result still decodes");
-        check(bounds.outHeight > bounds.outWidth,
-                "EXIF orientation 6 was applied: the portrait came out upright");
-        check(PhotoMeta.matches(PhotoMeta.digestOf(jpeg), jpeg),
-                "the digest names the bytes it came from");
-    }
-
-    private void photoCaps() throws Exception {
-        byte[] big = PhotoFiles.transcode(asset("oversize.jpg"));
-        check(big != null, "an oversized photo is shrunk rather than refused");
-        PhotoMeta meta = PhotoMeta.inspect(big);
-        check(meta.longEdge() <= PhotoMeta.MAX_LONG_EDGE, "the oversized long edge was cut");
-        check(big.length <= PhotoMeta.MAX_BYTES, "and it fits the byte budget");
-        byte[] heavy = PhotoFiles.transcode(asset("heavy.jpg"));
-        check(heavy != null, "a photo whose bytes alone are too many is shrunk");
-        check(heavy.length <= PhotoMeta.MAX_BYTES,
-                "the quality walk brought it under the byte budget");
-        check(PhotoMeta.inspect(heavy).longEdge() <= PhotoMeta.MAX_LONG_EDGE,
-                "and the edge did not grow while it did");
-        check(PhotoFiles.transcode("this is not a jpeg".getBytes(StandardCharsets.UTF_8)) == null,
-                "rubbish is refused instead of becoming a photo");
-    }
-
     private void storeRoundTrip() throws Exception {
         String one = "selftest.store.one";
         String two = "selftest.store.two";
@@ -208,30 +156,25 @@ public final class SelfTest {
                 "an interest survives a save and an encrypted reload");
         check(storeTwo.interests().isEmpty(),
                 "the other phone's store did not see it");
-        byte[] jpeg = PhotoFiles.transcode(asset("small.jpg"));
-        String digest = PhotoMeta.digestOf(jpeg);
-        reloaded.rememberPhoto(digest, jpeg.length, System.currentTimeMillis());
-        LocalStore again = new LocalStore(context, vaultOne, one);
-        check(again.hasPhoto(digest), "the photo index survives too");
-        check(!storeTwo.hasPhoto(digest), "and stays on the phone that stored it");
         // A name that has been checked has to survive a restart, or every launch shows hashes until the
-        // peer happens to speak again.
-        again.upsertProfile(new PeerProfile(vaultTwo.identityHash(), vaultTwo.publicKeyBytes(),
+        // peer happens to speak again. The name is not stored, signed, or carried between phones: it
+        // is the same on every phone because it derives from that peer's own key, so a checked name
+        // only has to survive a restart.
+        PeerProfile sam = new PeerProfile(vaultTwo.identityHash(), vaultTwo.publicKeyBytes(),
                 Collections.<String>emptySet(), System.currentTimeMillis(),
-                System.currentTimeMillis(), 0, true).withName("Sam", digest,
-                        System.currentTimeMillis()));
+                System.currentTimeMillis(), 0, true);
+        storeOne.upsertPeer(sam);
+        reloaded.upsertPeer(sam);
         LocalStore afterRestart = new LocalStore(context, vaultOne, one);
         PeerProfile kept = afterRestart.profile(vaultTwo.identityHash());
-        check(kept != null && "Sam".equals(kept.username()) && kept.hasVerifiedName(),
-                "a checked name survives a restart");
-        check(digest.equals(kept.photoDigest()), "and so does the portrait it announced");
-        // A later sighting that says nothing about a name must not blank it.
-        afterRestart.upsertProfile(new PeerProfile(vaultTwo.identityHash(), vaultTwo.publicKeyBytes(),
+        check(kept != null, "a checked peer survives a restart");
+        // A later sighting that says nothing about a peer must not drop it.
+        PeerProfile later = new PeerProfile(vaultTwo.identityHash(), vaultTwo.publicKeyBytes(),
                 Collections.<String>emptySet(), System.currentTimeMillis(),
-                System.currentTimeMillis(), 1, true));
-        PeerProfile stillNamed = afterRestart.profile(vaultTwo.identityHash());
-        check(stillNamed != null && "Sam".equals(stillNamed.username()),
-                "a sighting without a name does not erase the name");
+                System.currentTimeMillis(), 1, true);
+        afterRestart.upsertPeer(later);
+        PeerProfile stillThere = afterRestart.profile(vaultTwo.identityHash());
+        check(stillThere != null, "a sighting without a new name does not erase the peer");
     }
 
     private void nameBetweenTwoPhones() throws Exception {
@@ -240,45 +183,12 @@ public final class SelfTest {
             check(phones.one.start() && phones.two.start(),
                     "both phones start with no Bluetooth at all");
             phones.pump(2);
-            phones.one.setMyName("Ruth");
-            phones.pump(4);
             check("Ruth".equals(phones.two.displayName(phones.oneHash())),
-                    "the name crossed and verified against the key that signed it");
-            check(phones.one.pendingEnvelopeCount() == 0,
-                    "the receipt came back and the name envelope was dropped");
-            check(!"Ruth".equals(phones.one.displayName(phones.twoHash())),
+                    "the name the core derives is already on the other phone");
+            check(!"Ruth".equals(phones.two.displayName(phones.twoHash())),
                     "the answer is not this phone's own name");
-        } finally {
-            phones.close();
-        }
-    }
-
-    private void photoBetweenTwoPhones() throws Exception {
-        TwoPhones phones = new TwoPhones("photo");
-        try {
-            check(phones.one.start() && phones.two.start(), "both phones start");
-            phones.pump(2);
-            phones.one.setMyName("Ruth");
-            phones.two.setMyName("Sam");
-            phones.pump(2);
-            check("Ruth".equals(phones.two.displayName(phones.oneHash())),
-                    "the name arrived before the photo did");
-            byte[] jpeg = PhotoFiles.transcode(asset("small.jpg"));
-            check(jpeg != null, "the portrait to send transcodes");
-            phones.one.setMyPhoto(jpeg);
-            phones.pump(2);
-            phones.two.requestPhoto(phones.oneHash());
-            phones.pump(4);
-            check(phones.one.photoRequestPending(phones.twoHash()),
-                    "the request arrived as a question on the owner's phone");
-            check(phones.two.photoIncomingPieces(phones.oneHash()) == 0,
-                    "and nothing was sent before the answer");
-            check(phones.two.photoOf(phones.oneHash()) == null, "nothing arrived yet");
-            phones.one.sendPhotoTo(phones.twoHash());
-            phones.pump(16);
-            byte[] arrived = phones.two.photoOf(phones.oneHash());
-            check(arrived != null, "the photo arrived after the yes");
-            check(Arrays.equals(arrived, jpeg), "and it is byte for byte what was sent");
+            check(!"Ruth".equals(phones.one.displayName(phones.oneHash())),
+                    "a phone never speaks its own name to itself");
         } finally {
             phones.close();
         }
@@ -313,8 +223,7 @@ public final class SelfTest {
                     "the other phone read the line in the open room, with no key between them");
             // A DM between the same two phones is sealed, unlike the open-room line above: it needs a
             // key, which the phones have now, so it is encrypted end to end from the first line.
-            check(phones.two.photoOf(phones.oneHash()) == null
-                    || phones.one.profile(phones.twoHash()).hasPublicKey(),
+            check(phones.one.profile(phones.twoHash()).hasPublicKey(),
                     "the phones hold each other's keys by now");
             phones.one.sendMessage(phones.twoHash(), "just between us");
             phones.pump(4);
@@ -337,7 +246,7 @@ public final class SelfTest {
 
     // ------------------------------------------------------------------ harness
 
-    /** Two controllers, two identities, two stores and two photo folders in one process. */
+    /** Two controllers, two identities, two stores and one radio in one process. */
     private final class TwoPhones {
         final IdentityVault vaultOne;
         final IdentityVault vaultTwo;
@@ -359,8 +268,8 @@ public final class SelfTest {
             vaultTwo = IdentityVault.load(context, twoName);
             LocalStore storeOne = new LocalStore(context, vaultOne, oneName);
             LocalStore storeTwo = new LocalStore(context, vaultTwo, twoName);
-            one = new MeshController(context, vaultOne, storeOne, radio(), clock, photos(oneName));
-            two = new MeshController(context, vaultTwo, storeTwo, radio(), clock, photos(twoName));
+            one = new MeshController(context, vaultOne, storeOne, radio(), clock);
+            two = new MeshController(context, vaultTwo, storeTwo, radio(), clock);
         }
 
         String oneHash() {
@@ -397,15 +306,6 @@ public final class SelfTest {
                     return new LoopbackRadio();
                 }
             };
-        }
-
-        private PhotoFiles photos(String name) {
-            File folder = new File(context.getCacheDir(), "selftest/" + name);
-            // Start empty. A portrait left in this folder by an earlier run would look like one this
-            // phone had received, which is how a check for "nothing arrived yet" failed.
-            deleteTree(folder);
-            check(folder.isDirectory() || folder.mkdirs(), "the photo folder could be made");
-            return new PhotoFiles(folder);
         }
     }
 

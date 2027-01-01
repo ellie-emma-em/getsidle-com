@@ -118,10 +118,9 @@ public final class UiKitTest {
 
     @Test
     public void aPortraitIsDrawnAtSixtyFourDp() {
-        // One number for every face on screen: the size a peer's portrait gets on their sheet and the
-        // size this phone's own photo gets on the home screen. A face is the most identifying thing the
-        // app holds, so it is shown small enough to be glanced at and never large enough to be a
-        // billboard.
+        // One number for every face on screen: the size a peer's face gets on their sheet and the size
+        // this phone's own face gets on the home screen. A face is the most identifying thing the app
+        // holds, so it is shown small enough to be glanced at and never large enough to be a billboard.
         assertEquals(64.0f * density(), (float) UiKit.profileSize(app()), 0.01f);
         assertEquals(UiKit.dp(app(), 64f), UiKit.profileSize(app()));
     }

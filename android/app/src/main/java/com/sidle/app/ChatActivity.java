@@ -288,24 +288,9 @@ public final class ChatActivity extends android.app.Activity implements MeshCont
         return UiKit.marker(this, UiKit.clock(message.createdAtMillis()), message.text());
     }
 
-    /**
-     * The line under the words: the clock, and for a message this phone sent, what became of it.
-     * A message that arrived carries the clock alone, because a receipt is something the sender
-     * waits for and the receiver is not owed.
-     */
+    /** The line under the words: just the clock, since a message's journey is no longer tagged. */
     private String metaLabel(MessageRecord message) {
-        String clock = UiKit.clock(message.createdAtMillis());
-        if (message.incoming()) {
-            return clock;
-        }
-        String word = UiText.deliveryWord(message.state());
-        if (MessageRecord.STATE_DELIVERED.equals(message.state())) {
-            // Who confirmed is part of the receipt, not a guess: a private chat's receipt only
-            // counts when it is signed by the phone the message was addressed to, so the name
-            // beside "delivered" is the name of the phone that answered.
-            return word + " \u00b7 " + controller.displayName(peerId) + " \u00b7 " + clock;
-        }
-        return word + " \u00b7 " + clock;
+        return UiKit.clock(message.createdAtMillis());
     }
 
     /**

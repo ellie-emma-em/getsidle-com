@@ -20,11 +20,11 @@ import java.util.Set;
 /**
  * What a profile says about what a person is into.
  *
- * <p>The bug this pins: tapping somebody's profile showed a name, a hash and a photo state, and nothing
- * about the thing the app asks everyone to type in — the interests typed on the home screen were
- * invisible on the one screen that could have used them. These tests hold the sheet's lines to three
- * promises: an empty list is explained rather than left blank, the order does not depend on the order
- * things arrived in, and an interest the two phones share is marked as shared.
+ * <p>The bug this pins: tapping somebody's profile showed their name, hash and what they're into,
+ * but nothing about the thing the app asks everyone to type in — the interests typed on the home
+ * screen were invisible on the one screen that could have used them. These tests hold the sheet's
+ * lines to three promises: an empty list is explained rather than left blank, the order does not
+ * depend on the order things arrived in, and an interest the two phones share is marked as shared.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)

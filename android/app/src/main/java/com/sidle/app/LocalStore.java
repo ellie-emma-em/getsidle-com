@@ -13,11 +13,6 @@ import com.sidle.protocol.core.Identity;
 import com.sidle.protocol.core.MessageRecord;
 import com.sidle.protocol.core.OpenRoom;
 import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.PhotoChunk;
-import com.sidle.protocol.core.PhotoIndex;
-import com.sidle.protocol.core.PhotoMeta;
-import com.sidle.protocol.core.PhotoRequest;
-import com.sidle.protocol.core.Profile;
 import com.sidle.protocol.core.RoomLine;
 
 import org.json.JSONArray;
@@ -80,17 +75,6 @@ public final class LocalStore {
     private static final int MAX_BROADCASTS = 96;
     /** Encoded room-line bytes; both queues use the same bounded storage budget. */
     private static final int MAX_BROADCAST_BYTES = 512 * 1024;
-    /** This phone's own signed profile frame, and when the name was set. Empty until a name is chosen. */
-    private String myProfile = "";
-    private long myProfileAtMillis = 0L;
-    /**
-     * Which portraits this phone holds, by digest, with the size and instants the sheet needs.
-     *
-     * <p>The bytes live as files named after their own hash; this is only the index of them, kept encrypted
-     * with everything else so a backup carries what a person would expect a backup to carry.
-     */
-    private final PhotoIndex photos = new PhotoIndex();
-
     public LocalStore(Context context, IdentityVault vault) {
         this(context, vault, "");
     }
@@ -149,50 +133,6 @@ public final class LocalStore {
         return null;
     }
 
-    // ---- portraits ----
-
-    /** The digests of every portrait this phone holds, which is what a sheet asks before offering a fetch. */
-    public synchronized Set<String> photoDigests() {
-        return Collections.unmodifiableSet(photos.digests());
-    }
-
-    public synchronized boolean hasPhoto(String digest) {
-        return digest != null && photos.contains(digest);
-    }
-
-    /**
-     * Records a portrait this phone now holds, and names the digests it had to let go of.
-     *
-     * <p>The index is bounded in count and in bytes, so keeping a new photo can evict an old one. The
-     * caller deletes the files those digests named: the index is the list of what this phone claims to
-     * hold, and a claim without a file is worse than no claim at all.
-     */
-    public synchronized List<String> rememberPhoto(String digest, int byteLength, long nowMillis) {
-        List<String> evicted = photos.put(PhotoMeta.requireDigest(digest), byteLength, nowMillis);
-        save();
-        return evicted;
-    }
-
-    /** Marks a photo as just used, so the oldest untouched one is the one evicted next. */
-    public synchronized boolean touchPhoto(String digest, long nowMillis) {
-        if (digest == null || !photos.touch(digest, nowMillis)) {
-            return false;
-        }
-        save();
-        return true;
-    }
-
-    /** Forgets one photo and answers with its digest, or null when this phone did not hold it. */
-    public synchronized String forgetPhoto(String digest) {
-        if (digest == null) {
-            return null;
-        }
-        String removed = photos.remove(digest);
-        if (removed != null) {
-            save();
-        }
-        return removed;
-    }
 
     /**
      * Records a peer's key, interests and how recently this phone saw them, learned directly from a
@@ -227,25 +167,19 @@ public final class LocalStore {
     }
 
     /**
-     * Replaces this peer's record, or adds it when it is new. A verified name that this phone already
-     * holds and that is newer than the incoming one wins, so a replay cannot walk a name backwards: the
-     * caller has already checked the signature, so this only records the result of that check.
+     * Replaces this peer's record, or adds it when it is new. A name is never stored here: a peer's
+     * name and face are the same on every phone because they are derived from their own key, so there
+     * is nothing to win or to replay here — this only records what the caller already checked.
      */
     public synchronized void upsertPeer(PeerProfile profile) {
         if (profile == null || profile.identityHash() == null || profile.identityHash().isEmpty()) {
             return;
         }
         PeerProfile previous = profile(profile.identityHash());
-        if (previous != null && previous.hasVerifiedName()
-                && previous.profileAtMillis() > 0L
-                && previous.profileAtMillis() >= profile.profileAtMillis()) {
+        if (previous != null) {
             profiles.remove(previous);
-            profiles.add(previous.withName(previous.username(),
-                    profile.photoDigest(), previous.profileAtMillis()));
-        } else {
-            profiles.remove(previous);
-            profiles.add(profile);
         }
+        profiles.add(profile);
         save();
     }
 
@@ -392,7 +326,7 @@ public final class LocalStore {
         markSeen(id);
         holdBroadcast(line, nowMillis + FloodPolicy.jitterMillis(id));
         MessageRecord record = new MessageRecord(id, "", MessageRecord.DIRECTION_OUT, line.body(),
-                nowMillis, MessageRecord.STATE_QUEUED, roomIdHex);
+                nowMillis, roomIdHex);
         messages.add(record);
         trimMessages();
         save();
@@ -439,8 +373,7 @@ public final class LocalStore {
             return Received.stranger(author, carried);
         }
         MessageRecord stored = new MessageRecord(id, author, MessageRecord.DIRECTION_IN,
-                line.body(), line.createdMillis(), MessageRecord.STATE_RECEIVED,
-                line.room().value());
+                line.body(), line.createdMillis(), line.room().value());
         messages.add(stored);
         trimMessages();
         capAcknowledgements();
@@ -553,21 +486,6 @@ public final class LocalStore {
         }
     }
 
-    /** This phone's own signed profile frame, or empty when no name has been chosen. */
-    public synchronized String myProfile() {
-        return myProfile;
-    }
-
-    /**
-     * Records this phone's own signed profile, so the next launch can publish it again without asking
-     * the keystore to sign a second time. The frame carries its own signature; nothing here re-derives it.
-     */
-    public synchronized void putMyProfile(String frame, long atMillis) {
-        myProfile = frame == null ? "" : frame;
-        myProfileAtMillis = atMillis < 0L ? 0L : atMillis;
-        save();
-    }
-
     /**
      * Sends one sealed peer-to-peer envelope to one person WITHOUT storing a transcript line: it seals
      * the plaintext for the peer's key, queues the ciphertext, and returns the wire id, or null when
@@ -625,7 +543,7 @@ public final class LocalStore {
         // Sending is an implicit approval: from this instant their messages reach you.
         accepting.add(peerId);
         messages.add(new MessageRecord(id, peerId, MessageRecord.DIRECTION_OUT,
-                text.trim(), nowMillis, MessageRecord.STATE_QUEUED));
+                text.trim(), nowMillis));
         trimMessages();
         save();
         return id;
@@ -637,60 +555,11 @@ public final class LocalStore {
             return;
         }
         messages.add(new MessageRecord(randomId(), "", MessageRecord.DIRECTION_SYS,
-                text.trim(), atMillis, MessageRecord.STATE_RECEIVED, roomIdHex));
+                text.trim(), atMillis, roomIdHex));
         trimMessages();
         save();
     }
 
-    /**
-     * Applies one receipt after the controller has verified its signature and the acker's key.
-     *
-     * <p>A room line is one broadcast: any valid signed receipt stops its retransmission. A direct
-     * message is addressed to one person, so only that recipient can retire it. A receipt from any
-     * other identity changes nothing.
-     *
-     * @return true when stored state changed; repeated or misattributed receipts return false
-     */
-    public synchronized boolean applyReceipt(String wireId, String ackerId) {
-        if (wireId == null || wireId.isEmpty() || ackerId == null || ackerId.isEmpty()) {
-            return false;
-        }
-        boolean changed = false;
-        for (int i = 0; i < messages.size(); i++) {
-            MessageRecord message = messages.get(i);
-            if (message.incoming() || message.system() || !wireId.equals(message.id())) {
-                continue;
-            }
-            if (message.inRoom()) {
-                if (!MessageRecord.STATE_DELIVERED.equals(message.state())) {
-                    messages.set(i, message.withState(MessageRecord.STATE_DELIVERED));
-                    changed = true;
-                }
-                // One signed line is the whole transmission, not one envelope per room member.
-                changed = dropBroadcast(wireId) || changed;
-            } else if (ackerId.equals(message.peerId())
-                    && !MessageRecord.STATE_DELIVERED.equals(message.state())) {
-                messages.set(i, message.withState(MessageRecord.STATE_DELIVERED));
-                changed = true;
-            }
-        }
-        String stored = envelopes.get(wireId);
-        if (stored != null) {
-            try {
-                Envelope envelope = Envelope.fromWire(wireOf(stored));
-                if (ackerId.equals(envelope.recipientIdHex())) {
-                    envelopes.remove(wireId);
-                    changed = true;
-                }
-            } catch (IllegalArgumentException malformed) {
-                // A damaged queue entry must not make an otherwise valid receipt crash the phone.
-            }
-        }
-        if (changed) {
-            save();
-        }
-        return changed;
-    }
 
     /**
      * Handles a decrypted or relayed envelope. Envelopes addressed to another identity are
@@ -749,20 +618,6 @@ public final class LocalStore {
         // existing record is only marked as seen.
         profiles = withSeen(profiles, previous, opened.senderId(), envelope.senderPublicKey(),
                 observed, nowMillis);
-        if (PhotoRequest.looksLikeRequestFrame(opened.text())
-                || PhotoChunk.looksLikeChunkFrame(opened.text())) {
-            // A photo request or one piece of a photo. Neither is a message: it is never a line in a
-            // transcript, never relayed on this phone's own account, and only the controller decides
-            // whether to answer the request or keep the piece.
-            save();
-            return Received.photo(opened.senderId(), opened.text());
-        }
-        if (Profile.looksLikeProfileFrame(opened.text())) {
-            // A name this peer signed for itself. Whether it may be believed is the controller's
-            // question: only it knows which key belongs to which phone.
-            save();
-            return Received.profile(opened.senderId(), opened.text());
-        }
         // A private message. It is kept only if this phone has accepted a chat with the sender: a
         // message from anyone else reaches nobody, because accepting is what turns a stranger's words
         // into a conversation. Sending one yourself is that acceptance, so the first reply you are
@@ -772,8 +627,7 @@ public final class LocalStore {
             return Received.conversationDropped(opened.senderId());
         }
         MessageRecord stored = new MessageRecord(id, opened.senderId(),
-                MessageRecord.DIRECTION_IN, opened.text(), opened.createdAtMillis(),
-                MessageRecord.STATE_RECEIVED);
+                MessageRecord.DIRECTION_IN, opened.text(), opened.createdAtMillis());
         messages.add(stored);
         trimMessages();
         save();
@@ -1056,22 +910,6 @@ public final class LocalStore {
                     }
                 }
             }
-            myProfile = root.optString("myProfile", "");
-            myProfileAtMillis = root.optLong("myProfileAt", 0L);
-            JSONArray photoArray = root.optJSONArray("photos");
-            if (photoArray != null) {
-                for (int i = 0; i < photoArray.length(); i++) {
-                    JSONObject item = photoArray.getJSONObject(i);
-                    try {
-                        photos.restore(item.getString("d"), item.optInt("n", 0),
-                                item.optLong("at", 0L),
-                                item.optLong("used", item.optLong("at", 0L)));
-                    } catch (IllegalArgumentException corrupt) {
-                        // A row that cannot be read is a photo whose file may still be on disk; the sheet
-                        // simply does not offer it, and a fresh request brings it back.
-                    }
-                }
-            }
             JSONArray acceptingArray = root.optJSONArray("accepting");
             if (acceptingArray != null) {
                 for (int i = 0; i < acceptingArray.length(); i++) {
@@ -1117,14 +955,6 @@ public final class LocalStore {
             item.put("seen", profile.lastSeenMillis());
             item.put("bucket", profile.distanceBucket());
             item.put("direct", profile.direct());
-            if (!profile.username().isEmpty()) {
-                item.put("name", profile.username());
-                item.put("pat", profile.profileAtMillis());
-
-                if (!profile.photoDigest().isEmpty()) {
-                    item.put("photo", profile.photoDigest());
-                }
-            }
             profileArray.put(item);
         }
         root.put("profiles", profileArray);
@@ -1137,7 +967,6 @@ public final class LocalStore {
             item.put("dir", message.direction());
             item.put("text", message.text());
             item.put("at", message.createdAtMillis());
-            item.put("state", message.state());
             if (message.inRoom()) {
                 item.put("room", message.roomId());
             }
@@ -1159,10 +988,6 @@ public final class LocalStore {
             broadcastArray.put(item);
         }
         root.put("broadcasts", broadcastArray);
-        if (!myProfile.isEmpty()) {
-            root.put("myProfile", myProfile);
-            root.put("myProfileAt", myProfileAtMillis);
-        }
 
         JSONArray seenArray = new JSONArray();
         for (String id : seenEnvelopeIds) {
@@ -1170,16 +995,6 @@ public final class LocalStore {
         }
         root.put("seen", seenArray);
 
-        JSONArray photoArray = new JSONArray();
-        for (PhotoIndex.Entry entry : photos.entries()) {
-            JSONObject item = new JSONObject();
-            item.put("d", entry.digest());
-            item.put("n", entry.byteLength());
-            item.put("at", entry.storedAtMillis());
-            item.put("used", entry.lastUsedMillis());
-            photoArray.put(item);
-        }
-        root.put("photos", photoArray);
 
         JSONArray acceptingArray = new JSONArray();
         for (String peerId : accepting) {
@@ -1308,15 +1123,13 @@ public final class LocalStore {
             }
         }
         return new PeerProfile(id, key, peerInterests, item.optLong("obs"), item.optLong("seen"),
-                item.optInt("bucket", 2), item.optBoolean("direct", false),
-                item.optString("name", ""), item.optString("photo", ""),
-                item.optLong("pat", 0L));
+                item.optInt("bucket", 2), item.optBoolean("direct", false));
     }
 
     private static MessageRecord restoreMessage(JSONObject item) throws JSONException {
         return new MessageRecord(item.getString("id"), item.getString("peer"),
                 item.getString("dir"), item.getString("text"), item.getLong("at"),
-                item.getString("state"), item.optString("room", ""));
+                item.optString("room", ""));
     }
 
     private static String wireOf(String stored) {
@@ -1341,87 +1154,68 @@ public final class LocalStore {
         public static final int RELAYED = 1;
         public static final int MESSAGE = 2;
         public static final int BLOCKED = 3;
-        /** A signed statement of a peer's own name: checked by the controller, not by storage. */
-        public static final int PROFILE = 4;
-        /** A photo request, or one piece of a photo: still on the wire form, for the controller. */
-        public static final int PHOTO = 5;
         /** An author whose key this phone does not hold, so a room line from it cannot be checked. */
-        public static final int STRANGER = 6;
+        public static final int STRANGER = 4;
         /** A room line whose signature does not match its words, refused and never passed on. */
-        public static final int FORGED = 7;
+        public static final int FORGED = 5;
         /** A room line for the open room this phone shares: carried when possible, not read. */
-        public static final int FOREIGN = 8;
+        public static final int FOREIGN = 6;
         /** A private message this phone chose not to keep because it had not accepted the sender. */
-        public static final int CONVERSATION_DROPPED = 9;
+        public static final int CONVERSATION_DROPPED = 7;
 
         public final int kind;
         public final String senderId;
         public final MessageRecord message;
-        /** Set for {@link #PROFILE}: the frame text, with its signature still attached. */
-        public final String profileText;
-        /** Set for {@link #PHOTO}: a request or a piece, still encoded as it travelled. */
-        public final String photoText;
         /** Whether this phone actually queued a copy for another hop. */
         public final boolean carried;
 
-        private Received(int kind, String senderId, MessageRecord message, String profileText,
-                String photoText, boolean carried) {
+        private Received(int kind, String senderId, MessageRecord message, boolean carried) {
             this.kind = kind;
             this.senderId = senderId;
             this.message = message;
-            this.profileText = profileText;
-            this.photoText = photoText;
             this.carried = carried;
         }
 
         private static Received result(int kind, String senderId, MessageRecord message,
-                String profileText, String photoText, boolean carried) {
-            return new Received(kind, senderId, message, profileText, photoText, carried);
+                boolean carried) {
+            return new Received(kind, senderId, message, carried);
         }
 
         static Received duplicate(String senderId) {
-            return result(DUPLICATE, senderId, null, null, null, false);
+            return result(DUPLICATE, senderId, null, false);
         }
 
         static Received relayed(String senderId, boolean carried) {
-            return result(RELAYED, senderId, null, null, null, carried);
+            return result(RELAYED, senderId, null, carried);
         }
 
         static Received message(String senderId, MessageRecord message) {
-            return result(MESSAGE, senderId, message, null, null, false);
+            return result(MESSAGE, senderId, message, false);
         }
 
         static Received blocked(String senderId) {
-            return result(BLOCKED, senderId, null, null, null, false);
-        }
-
-        static Received profile(String senderId, String profileText) {
-            return result(PROFILE, senderId, null, profileText, null, false);
-        }
-
-        static Received photo(String senderId, String photoText) {
-            return result(PHOTO, senderId, null, null, photoText, false);
+            return result(BLOCKED, senderId, null, false);
         }
 
         static Received stranger(String senderId, boolean carried) {
-            return result(STRANGER, senderId, null, null, null, carried);
+            return result(STRANGER, senderId, null, carried);
         }
 
         static Received forged(String senderId) {
-            return result(FORGED, senderId, null, null, null, false);
+            return result(FORGED, senderId, null, false);
         }
 
         static Received foreign(String senderId, boolean carried) {
-            return result(FOREIGN, senderId, null, null, null, carried);
+            return result(FOREIGN, senderId, null, carried);
         }
 
         static Received conversationDropped(String senderId) {
-            return result(CONVERSATION_DROPPED, senderId, null, null, null, false);
+            return result(CONVERSATION_DROPPED, senderId, null, false);
         }
 
         /** True when something new and addressed to this phone was stored or handed on. */
         public boolean isNew() {
-            return kind == MESSAGE || kind == PROFILE || kind == PHOTO;
+            return kind == MESSAGE;
         }
 
         /** True when the sender's words were heard but not kept, because this phone had not

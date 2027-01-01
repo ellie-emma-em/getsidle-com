@@ -24,10 +24,10 @@ import java.util.Set;
  * Restoring a backup is the one operation that can quietly destroy history, so it is policy, and this is the
  * policy written down as tests.
  *
- * <p>Each rule below corresponds to a way a naive union loses something: a receipt un-delivered by an older
- * file, two lines shuffling because they share a millisecond, or a profile dropped while its conversation
- * is still on screen and with it the key needed to reply. None of these are visible in a screenshot, which
- * is exactly why they are tested here rather than checked by eye.
+ * <p>Each rule below corresponds to a way a naive union loses something: a line this phone already saw is not
+ * overridden by a backup, two lines shuffling because they share a millisecond, or a profile dropped while its
+ * conversation is still on screen and with it the key needed to reply. None of these are visible in a
+ * screenshot, which is exactly why they are tested here rather than checked by eye.
  */
 public final class HistoryMergeTests {
 
@@ -36,8 +36,8 @@ public final class HistoryMergeTests {
 
     public static void register() {
         aMergeKeepsWhatIsStoredAndAddsWhatIsNew();
-        aBackupCannotUnDeliverALineThisPhoneSawDelivered();
-        aBackupThatKnowsDeliveryUpgradesAQueuedLine();
+        aBackupCannotChangeALineThisPhoneAlreadyHas();
+        aNewLineFromABackupJoinsTheUnion();
         theTranscriptIsOrderedByInstantAndThenById();
         theCapDropsTheOldestLines();
         mergingTheSameFileTwiceChangesNothing();
@@ -59,48 +59,48 @@ public final class HistoryMergeTests {
         });
     }
 
-    private static void aBackupCannotUnDeliverALineThisPhoneSawDelivered() {
-        test("a backup cannot un-deliver a line this phone saw delivered", new Harness.CheckedRunnable() {
-            public void run() {
-                MessageRecord delivered = new MessageRecord("a", "peer", MessageRecord.DIRECTION_OUT, "hi",
-                        1L, MessageRecord.STATE_DELIVERED);
-                List<MessageRecord> merged = HistoryMerge.merge(
-                        Collections.singletonList(delivered),
-                        Collections.singletonList(new MessageRecord("a", "peer",
-                                MessageRecord.DIRECTION_OUT, "hi", 1L, MessageRecord.STATE_QUEUED)));
-                assertEquals(MessageRecord.STATE_DELIVERED, merged.get(0).state(),
-                        "the phone's own observation is the stronger evidence");
-            }
-        });
+    private static void aBackupCannotChangeALineThisPhoneAlreadyHas() {
+        test("a backup cannot change the text or author of a line this phone already stored",
+                new Harness.CheckedRunnable() {
+                    public void run() {
+                        MessageRecord mine = new MessageRecord("a", "mine", MessageRecord.DIRECTION_OUT,
+                                "hi from me", 1L);
+                        MessageRecord theirs = new MessageRecord("a", "theirs", MessageRecord.DIRECTION_OUT,
+                                "different text", 99L);
+                        List<MessageRecord> merged = HistoryMerge.merge(Collections.singletonList(mine),
+                                Collections.singletonList(theirs));
+                        assertEquals("mine", merged.get(0).peerId());
+                        assertEquals("hi from me", merged.get(0).text());
+                        assertEquals(Long.valueOf(1L), Long.valueOf(merged.get(0).createdAtMillis()));
+                    }
+                });
     }
 
-    private static void aBackupThatKnowsDeliveryUpgradesAQueuedLine() {
-        test("a backup that knows a line was delivered upgrades the local state", new Harness.CheckedRunnable() {
-            public void run() {
-                MessageRecord queued = new MessageRecord("a", "local-peer",
-                        MessageRecord.DIRECTION_OUT, "hi", 1L, MessageRecord.STATE_QUEUED, "room");
-                MessageRecord fromFile = new MessageRecord("a", "file-peer",
-                        MessageRecord.DIRECTION_OUT, "different text", 99L,
-                        MessageRecord.STATE_DELIVERED, "other-room");
-                List<MessageRecord> merged = HistoryMerge.merge(Collections.singletonList(queued),
-                        Collections.singletonList(fromFile));
-                assertEquals(MessageRecord.STATE_DELIVERED, merged.get(0).state());
-                assertEquals("local-peer", merged.get(0).peerId());
-                assertEquals("hi", merged.get(0).text());
-                assertEquals(Long.valueOf(1L), Long.valueOf(merged.get(0).createdAtMillis()));
-                assertEquals("room", merged.get(0).roomId());
-            }
-        });
+    private static void aNewLineFromABackupJoinsTheUnion() {
+        test("a new id from the backup joins the union as its own line",
+                new Harness.CheckedRunnable() {
+                    public void run() {
+                        List<MessageRecord> merged = HistoryMerge.merge(
+                                Collections.singletonList(line("a", 1L)),
+                                Collections.singletonList(new MessageRecord("b", "their-peer",
+                                        MessageRecord.DIRECTION_IN, "from backup", 2L)));
+                        assertEquals(Integer.valueOf(2), Integer.valueOf(merged.size()));
+                        assertEquals("b", merged.get(1).id());
+                        assertEquals("their-peer", merged.get(1).peerId());
+                        assertEquals("from backup", merged.get(1).text());
+                    }
+                });
     }
 
     private static void theTranscriptIsOrderedByInstantAndThenById() {
-        test("the transcript is ordered by instant, and two lines in one millisecond by id", new Harness.CheckedRunnable() {
-            public void run() {
-                List<MessageRecord> ordered = HistoryMerge.ordered(Arrays.asList(
-                        line("c", 5L), line("b", 5L), line("a", 2L), line("d", 9L)));
-                assertEquals(Arrays.asList("a", "b", "c", "d"), ids(ordered));
-            }
-        });
+        test("the transcript is ordered by instant, and two lines in one millisecond by id",
+                new Harness.CheckedRunnable() {
+                    public void run() {
+                        List<MessageRecord> ordered = HistoryMerge.ordered(Arrays.asList(
+                                line("c", 5L), line("b", 5L), line("a", 2L), line("d", 9L)));
+                        assertEquals(Arrays.asList("a", "b", "c", "d"), ids(ordered));
+                    }
+                });
     }
 
     private static void theCapDropsTheOldestLines() {
@@ -133,32 +133,34 @@ public final class HistoryMergeTests {
     }
 
     private static void forgettingProfilesStartsWithThoseWithoutAConversation() {
-        test("forgetting profiles starts with those whose conversation is gone", new Harness.CheckedRunnable() {
-            public void run() {
-                Map<String, PeerProfile> profiles = profiles();
-                Set<String> conversations = new HashSet<String>(Arrays.asList(peer(0), peer(1)));
-                List<String> forgotten = HistoryMerge.profilesToForget(profiles, 2, conversations);
-                assertEquals(Integer.valueOf(2), Integer.valueOf(forgotten.size()),
-                        "both profiles without a conversation go before the cap is reached");
-                assertEquals(peer(2), forgotten.get(0), "the oldest sighting goes first");
-                assertEquals(peer(3), forgotten.get(1));
-                assertFalse(forgotten.contains(peer(0)), "a conversation keeps its key while it can");
-            }
-        });
+        test("forgetting profiles starts with those whose conversation is gone",
+                new Harness.CheckedRunnable() {
+                    public void run() {
+                        Map<String, PeerProfile> profiles = profiles();
+                        Set<String> conversations = new HashSet<String>(Arrays.asList(peer(0), peer(1)));
+                        List<String> forgotten = HistoryMerge.profilesToForget(profiles, 2, conversations);
+                        assertEquals(Integer.valueOf(2), Integer.valueOf(forgotten.size()),
+                                "both profiles without a conversation go before the cap is reached");
+                        assertEquals(peer(2), forgotten.get(0), "the oldest sighting goes first");
+                        assertEquals(peer(3), forgotten.get(1));
+                        assertFalse(forgotten.contains(peer(0)), "a conversation keeps its key while it can");
+                    }
+                });
     }
 
     private static void whenThatIsNotEnoughTheConversationsLoseTheirKeysToo() {
-        test("when that is not enough, conversations lose their keys as well, oldest first", new Harness.CheckedRunnable() {
-            public void run() {
-                Map<String, PeerProfile> profiles = profiles();
-                Set<String> conversations = new HashSet<String>(Arrays.asList(peer(0), peer(1)));
-                List<String> forgotten = HistoryMerge.profilesToForget(profiles, 1, conversations);
-                assertEquals(Integer.valueOf(3), Integer.valueOf(forgotten.size()),
-                        "three drops are enough to reach a cap of one");
-                assertEquals(Arrays.asList(peer(2), peer(3), peer(0)), forgotten,
-                        "the two without a conversation first, then the oldest conversation");
-            }
-        });
+        test("when that is not enough, conversations lose their keys as well, oldest first",
+                new Harness.CheckedRunnable() {
+                    public void run() {
+                        Map<String, PeerProfile> profiles = profiles();
+                        Set<String> conversations = new HashSet<String>(Arrays.asList(peer(0), peer(1)));
+                        List<String> forgotten = HistoryMerge.profilesToForget(profiles, 1, conversations);
+                        assertEquals(Integer.valueOf(3), Integer.valueOf(forgotten.size()),
+                                "three drops are enough to reach a cap of one");
+                        assertEquals(Arrays.asList(peer(2), peer(3), peer(0)), forgotten,
+                                "the two without a conversation first, then the oldest conversation");
+                    }
+                });
     }
 
     private static void aNegativeCapIsRefused() {
@@ -179,8 +181,7 @@ public final class HistoryMergeTests {
     }
 
     private static MessageRecord line(String id, long instant) {
-        return new MessageRecord(id, "peer", MessageRecord.DIRECTION_IN, "text " + id, instant,
-                MessageRecord.STATE_RECEIVED);
+        return new MessageRecord(id, "peer", MessageRecord.DIRECTION_IN, "text " + id, instant);
     }
 
     private static List<String> ids(List<MessageRecord> lines) {

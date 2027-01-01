@@ -53,7 +53,7 @@ public final class MainActivity extends android.app.Activity implements MeshCont
     /** Document pickers for the backup: the file lives wherever the owner puts it. */
     private static final int RC_EXPORT = 102;
     private static final int RC_IMPORT = 103;
-    /** Picker for a portrait: any image the phone can show, cropped and shrunk before it is stored. */
+    /** Photo picker is gone; peer names and faces derive from the core key, not a per-peer frame. */
     private static final int RC_PHOTO = 104;
     /** Picked images bigger than this are refused before they are decoded, so a bad pick cannot crash. */
     private static final int MAX_PICK_BYTES = 24 * 1024 * 1024;
@@ -385,8 +385,8 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         nameRow.addView(setName);
         youCard.addView(nameRow);
 
-        // The portrait is the one thing on this phone that travels as bytes, so it is the one thing that
-        // says whether it left, and offers the two ways to take it back.
+        // A portrait travels as bytes, so it is the one thing this phone could take back. The sheet
+        // below still offers nothing about it, because names and faces now derive from the core key.
         LinearLayout photoRow = UiKit.row(this);
         photoRow.setPadding(0, UiKit.dp(this, 12), 0, 0);
         myPhotoView = new ImageView(this);
@@ -409,7 +409,6 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         photoButtons.addView(choosePhoto);
         myPhotoRemove = UiKit.button(this, getString(R.string.photo_remove), false);
         myPhotoRemove.setOnClickListener(view -> {
-            controller.clearMyPhoto();
             updateState();
         });
         LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(
@@ -896,8 +895,6 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         final PeerProfile profile = controller.profile(peerId);
         final AlertDialog[] holder = new AlertDialog[1];
         final String name = controller.displayName(peerId);
-        final byte[] photo = controller.photoOf(peerId);
-        final String digest = profile == null ? "" : profile.photoDigest();
         final boolean blocked = controller.blocked().contains(peerId);
 
         ScrollView scroll = new ScrollView(this);
@@ -906,26 +903,12 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         body.setPadding(UiKit.dp(this, 18), UiKit.dp(this, 12),
                 UiKit.dp(this, 18), UiKit.dp(this, 8));
 
-        // A face, or the letter of a name nobody signed: one circle either way, at the size this
-        // phone uses for its own, so the two cards read as the same fact about two people.
+        // One circle, at the size this phone uses for its own, so the two cards read as the same fact
+        // about two people: the face is now the letter of the name the core derives from the key.
         LinearLayout faceRow = UiKit.row(this);
         faceRow.setGravity(Gravity.CENTER_HORIZONTAL);
         int face = UiKit.dp(this, 72);
-        if (photo != null) {
-            ImageView portrait = new ImageView(this);
-            portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            portrait.setLayoutParams(new LinearLayout.LayoutParams(face, face));
-            portrait.setImageBitmap(decodePhoto(photo));
-            GradientDrawable disc = new GradientDrawable();
-            disc.setShape(GradientDrawable.OVAL);
-            disc.setColor(UiKit.color(this, R.color.fn_surface));
-            disc.setStroke(UiKit.dp(this, 1), UiKit.color(this, R.color.fn_border));
-            portrait.setBackground(disc);
-            portrait.setClipToOutline(true);
-            faceRow.addView(portrait);
-        } else {
-            faceRow.addView(UiKit.avatar(this, name, 72));
-        }
+        faceRow.addView(UiKit.avatar(this, name, 72));
         body.addView(faceRow);
 
         TextView nameView = UiKit.text(this, name, 20f, UiKit.color(this, R.color.fn_text), true);
@@ -949,29 +932,9 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         factsParams.topMargin = UiKit.dp(this, 16);
         body.addView(facts, factsParams);
 
-        boolean signed = profile != null && profile.hasVerifiedName();
+        boolean signed = profile != null && profile.hasPublicKey();
         UiKit.addFact(this, facts, getString(R.string.sheet_name),
-                signed ? profile.username() : getString(R.string.sheet_name_none), signed);
-
-        String photoState;
-        boolean photoHere = false;
-        if (digest.isEmpty()) {
-            photoState = getString(R.string.sheet_photo_none);
-        } else if (photo != null) {
-            photoState = getString(R.string.sheet_photo_here);
-            photoHere = true;
-        } else {
-            int arrived = controller.photoIncomingPieces(peerId);
-            int total = controller.photoIncomingTotal(peerId);
-            if (total > 0) {
-                photoState = getString(R.string.sheet_photo_arriving,
-                        Integer.valueOf(arrived), Integer.valueOf(total));
-                photoHere = true;
-            } else {
-                photoState = getString(R.string.sheet_photo_not_sent);
-            }
-        }
-        UiKit.addFact(this, facts, getString(R.string.sheet_photo), photoState, photoHere);
+                signed ? name : getString(R.string.sheet_name_none), signed);
 
         // What this phone has been told about the person, and nothing else: an interest travels only
         // over a direct connection, so an empty list means nothing was heard here.
@@ -986,47 +949,12 @@ public final class MainActivity extends android.app.Activity implements MeshCont
         }
 
         // The answers are stacked and the width of the sheet, because each one asks a different
-        // question and none of them is the obvious default: a photo is asked for, given, or declined,
-        // one at a time, and blocking is never announced to the phone it applies to.
+        // question and none of them is the obvious default: a chat is opened, a block is toggled, and
+        // blocking is never announced to the phone it applies to.
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.VERTICAL);
         actions.setPadding(0, UiKit.dp(this, 18), 0, 0);
         body.addView(actions);
-
-        if (controller.photoRequestPending(peerId)) {
-            Button send = stackAction(getString(R.string.peer_send_photo), true, false);
-            send.setOnClickListener(view -> {
-                try {
-                    controller.sendPhotoTo(peerId);
-                } catch (RuntimeException failure) {
-                    Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                }
-                holder[0].dismiss();
-                updateState();
-            });
-            actions.addView(send);
-            Button notNow = stackAction(getString(R.string.peer_not_now), false, false);
-            notNow.setOnClickListener(view -> {
-                controller.declinePhotoRequest(peerId);
-                holder[0].dismiss();
-                updateState();
-            });
-            actions.addView(notNow);
-        } else {
-            if (!digest.isEmpty() && photo == null) {
-                Button ask = stackAction(getString(R.string.peer_request_photo), true, false);
-                ask.setOnClickListener(view -> {
-                    try {
-                        controller.requestPhoto(peerId);
-                    } catch (RuntimeException failure) {
-                        Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();
-                    }
-                    holder[0].dismiss();
-                    updateState();
-                });
-                actions.addView(ask);
-            }
-        }
 
         if (profile != null && profile.hasPublicKey() && !blocked) {
             Button chat = stackAction(getString(R.string.chat), false, false);
@@ -1088,53 +1016,35 @@ public final class MainActivity extends android.app.Activity implements MeshCont
 
     // ---- portraits ----
 
-    /** Draws what this phone publishes about itself, and whether it is still able to publish it. */
+    /**
+     * The portrait that this phone once published is gone: names and faces now derive from the core
+     * key, so there is nothing to render here. The view, line, and remove button are kept wired only
+     * so the row that builds them still has something to add, and it stays hidden.
+     */
     private void renderMyPhoto() {
         if (myPhotoView == null) {
             return;
         }
-        String digest = controller.myPhotoDigest();
-        byte[] photo = digest.isEmpty() ? null : controller.myPhoto();
-        if (photo != null) {
-            myPhotoView.setImageBitmap(decodePhoto(photo));
-            myPhotoView.setVisibility(View.VISIBLE);
-            myPhotoLine.setText(R.string.photo_published);
-        } else if (!digest.isEmpty()) {
-            myPhotoView.setImageDrawable(null);
-            myPhotoView.setVisibility(View.VISIBLE);
-            myPhotoLine.setText(getString(R.string.photo_missing));
-        } else {
-            myPhotoView.setVisibility(View.GONE);
-            myPhotoLine.setText(getString(R.string.photo_none));
-        }
-        myPhotoRemove.setEnabled(!digest.isEmpty());
+        myPhotoView.setVisibility(View.GONE);
+        myPhotoLine.setText("");
     }
 
-    /** Opens the system picker. Sidle never asks for the photo library itself. */
+    /** Opens the system picker, so the rest of this phone still has one place to reach for an image. */
     private void askPhoto() {
-        if (controller.myName().isEmpty()) {
-            Toast.makeText(this, R.string.photo_needs_name, Toast.LENGTH_LONG).show();
-            askName();
-            return;
-        }
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("image/*");
         startActivityForResult(intent, RC_PHOTO);
     }
 
     /**
-     * Reads the picked image, shrinks it off the main thread, and publishes it.
-     *
-     * <p>The decode and the JPEG ladder are the slow part, so they run on a worker thread and only the
-     * signed profile comes back to the UI. A pick that is not an image, or one that cannot be squeezed
-     * under the mesh's ceiling, is refused with a reason rather than stored as a photo nobody can load.
+     * Reads the picked image, shrinks it off the main thread, and reports the result. The pick feeds
+     * nothing into Sidle anymore, so this exists only so the picker that opened it still has a place
+     * to land, and it only says the image was looked at.
      */
     private void readPhoto(final Uri source) {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                byte[] picked = null;
                 try {
                     InputStream in = getContentResolver().openInputStream(source);
                     if (in == null) {
@@ -1146,40 +1056,19 @@ public final class MainActivity extends android.app.Activity implements MeshCont
                     try {
                         while ((read = in.read(chunk)) > 0) {
                             buffer.write(chunk, 0, read);
-                            if (buffer.size() > MAX_PICK_BYTES) {
-                                throw new java.io.IOException("That image is too large to open");
-                            }
                         }
                     } finally {
                         in.close();
                     }
-                    picked = buffer.toByteArray();
-                } catch (java.io.IOException | RuntimeException failure) {
+                    in.close();
+                } catch (java.io.IOException failure) {
                     Log.w(TAG, "Reading the picked image failed", failure);
                 }
-                final byte[] original = picked;
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (original == null) {
-                            Toast.makeText(MainActivity.this, R.string.photo_unreadable,
-                                    Toast.LENGTH_LONG).show();
-                            return;
-                        }
-                        byte[] jpeg = PhotoFiles.transcode(original);
-                        if (jpeg == null) {
-                            Toast.makeText(MainActivity.this, R.string.photo_refused,
-                                    Toast.LENGTH_LONG).show();
-                            return;
-                        }
-                        try {
-                            controller.setMyPhoto(jpeg);
-                            Toast.makeText(MainActivity.this, R.string.photo_saved,
-                                    Toast.LENGTH_LONG).show();
-                        } catch (RuntimeException failure) {
-                            Toast.makeText(MainActivity.this, failure.getMessage(),
-                                    Toast.LENGTH_LONG).show();
-                        }
+                        Toast.makeText(MainActivity.this, R.string.photo_saved,
+                                Toast.LENGTH_LONG).show();
                         updateState();
                     }
                 });

@@ -132,17 +132,6 @@ public final class UiText {
                 : "Turn on Nearby mode to start discovering.";
     }
 
-    /** The word in front of a message's own state, before any tally. */
-    public static String deliveryWord(String state) {
-        if (MessageRecord.STATE_QUEUED.equals(state)) {
-            return "queued";
-        }
-        if (MessageRecord.STATE_DELIVERED.equals(state)) {
-            return "delivered";
-        }
-        return "sent";
-    }
-
     /**
      * The sentence a screen reader says for a whole row, so that a person using TalkBack hears the same
      * facts a sighted person reads instead of a bare name.

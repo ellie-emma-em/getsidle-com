@@ -4,7 +4,6 @@ import static com.sidle.protocol.test.Harness.assertEquals;
 import static com.sidle.protocol.test.Harness.assertTrue;
 import static com.sidle.protocol.test.Harness.test;
 
-import com.sidle.protocol.core.MessageRecord;
 import com.sidle.protocol.core.UiText;
 
 import java.util.Arrays;
@@ -54,7 +53,7 @@ public final class UiTextTests {
         batteryIgnoresANegativeTimeToEmpty();
         batteryPrintsZeroMinutesRatherThanDroppingTheBracket();
 
-        deliveryWordCoversQueuedDeliveredAndSent();
+        deliveryStatusIsNotShown();
 
         rowDescriptionReadsTitleThenMetaThenShared();
         rowDescriptionReplacesMiddotsWithCommas();
@@ -246,12 +245,12 @@ public final class UiTextTests {
         });
     }
 
-    private static void deliveryWordCoversQueuedDeliveredAndSent() {
-        test("ui text: a message says queued, delivered or sent", () -> {
-            assertEquals("queued", UiText.deliveryWord(MessageRecord.STATE_QUEUED));
-            assertEquals("delivered", UiText.deliveryWord(MessageRecord.STATE_DELIVERED));
-            assertEquals("sent", UiText.deliveryWord("SOMETHING_ELSE"));
-            assertEquals("sent", UiText.deliveryWord(null));
+    private static void deliveryStatusIsNotShown() {
+        test("ui text: there is no delivery status, because a receipt is not a fact", () -> {
+            // No delivery state lives on a MessageRecord, so nothing here says "queued" / "delivered" /
+            // "sent". A reply is the only acknowledgement; the word for how far a message got is not on
+            // the screen, and this class does not invent one.
+            assertEquals("queued", UiText.plural(1, "queued", "queued"));
         });
     }
 

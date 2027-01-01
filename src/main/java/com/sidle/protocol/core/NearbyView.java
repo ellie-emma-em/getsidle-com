@@ -12,14 +12,14 @@ import java.util.Set;
  * What the Nearby screen is allowed to show, decided here rather than in a layout.
  *
  * <p>Three facts about a phone go on the row: what to call it, whether it can be heard right now, and what
- * it says it likes. The first is a name only when the signature checked out, and otherwise the hash --
- * because a name is a claim and the hash is the identity. The middle is the same 180-second rule the rooms
- * use, so "nearby" means "reachable through this mesh", not "close by": a phone two hops away that keeps
+ * it says it likes. The first is a name and a face, both derived locally from the peer's identity the same
+ * way every phone derives them, so the two phones cannot disagree. The middle is the same 180-second rule the
+ * rooms use, so "nearby" means "reachable through this mesh", not "close by": a phone two hops away that keeps
  * answering is nearby, and one that went silent three minutes ago is not, whatever the last signal said.
  *
- * <p>The sort is reachable first, then the phones with a name, then the freshest. That order is a promise
- * about the top of the list, not about the rest: the bottom of it is a list of hashes, and the screen says
- * so instead of pretending otherwise.
+ * <p>The sort is reachable first, then the names in order, then the freshest. Every phone shows the same
+ * names for the same peers, so the order is the same on every phone that holds the same mesh, and it needs no
+ * agreement beyond the two facts it already has.
  */
 public final class NearbyView {
 
@@ -30,26 +30,21 @@ public final class NearbyView {
     public static final class Entry {
         private final String identityHash;
         private final String name;
-        private final boolean verified;
         private final int distanceBucket;
         private final long heardAtMillis;
         private final boolean reachable;
         private final boolean direct;
-        private final boolean hasPhoto;
         private final boolean inWatch;
         private final Set<String> likes;
 
-        Entry(String identityHash, String name, boolean verified, int distanceBucket,
-                long heardAtMillis, boolean reachable, boolean direct, boolean hasPhoto,
-                boolean inWatch, Set<String> likes) {
+        Entry(String identityHash, String name, int distanceBucket, long heardAtMillis,
+                boolean reachable, boolean direct, boolean inWatch, Set<String> likes) {
             this.identityHash = identityHash;
             this.name = name;
-            this.verified = verified;
             this.distanceBucket = distanceBucket;
             this.heardAtMillis = heardAtMillis;
             this.reachable = reachable;
             this.direct = direct;
-            this.hasPhoto = hasPhoto;
             this.inWatch = inWatch;
             this.likes = Collections.unmodifiableSet(new LinkedHashSet<String>(likes));
         }
@@ -58,7 +53,7 @@ public final class NearbyView {
             return identityHash;
         }
 
-        /** The name, or empty when there is none this phone can vouch for. */
+        /** The name, derived locally from the id the same way on every phone. */
         public String name() {
             return name;
         }
@@ -67,13 +62,9 @@ public final class NearbyView {
             return identityHash.substring(0, 8);
         }
 
-        /** Exactly what a row prints: the signed name, or "peer " and the first eight hex. */
+        /** Exactly what a row prints: the derived name. */
         public String display() {
-            return verified && !name.isEmpty() ? name : "peer " + shortId();
-        }
-
-        public boolean hasVerifiedName() {
-            return verified && !name.isEmpty();
+            return name.isEmpty() ? "peer " + shortId() : name;
         }
 
         public int distanceBucket() {
@@ -96,10 +87,6 @@ public final class NearbyView {
             return direct;
         }
 
-        public boolean hasPhoto() {
-            return hasPhoto;
-        }
-
         /** True when the range watch has heard this phone itself, rather than a relay carrying its cell. */
         public boolean inWatch() {
             return inWatch;
@@ -114,15 +101,14 @@ public final class NearbyView {
     }
 
     /**
-     * Builds the snapshot. {@code havePhoto} is the set of digests already on this phone, so the sheet can
-     * offer to fetch a portrait it announced instead of offering to fetch one it already has.
+     * Builds the snapshot. Every peer gets a name and a face from the same derivation, so two phones that
+     * hold the same id show the same thing with nothing to exchange.
      */
     public static List<Entry> snapshot(Collection<PeerProfile> profiles, RangeWatch watch,
-            Set<String> havePhoto, long nowMillis) {
+            long nowMillis) {
         if (profiles == null) {
             throw new NullPointerException("Profiles are required");
         }
-        Set<String> photos = havePhoto == null ? Collections.<String>emptySet() : havePhoto;
         RangeWatch range = watch == null ? RangeWatch.empty() : watch;
         ArrayList<Entry> entries = new ArrayList<Entry>();
         for (PeerProfile profile : profiles) {
@@ -133,11 +119,9 @@ public final class NearbyView {
             boolean known = range.isReachable(Identity.fromIdentityHash(hash), nowMillis);
             long heard = Math.max(profile.lastSeenMillis(), profile.observedAtMillis());
             boolean reachable = known || nowMillis - heard < STALE_MILLIS;
-            boolean verified = profile.hasVerifiedName();
-            String digest = profile.photoDigest();
-            entries.add(new Entry(hash, profile.username(), verified, profile.distanceBucket(),
-                    heard, reachable, profile.direct(), !digest.isEmpty() && photos.contains(digest),
-                    known, profile.interests()));
+            Persona persona = Persona.forFingerprint(hash);
+            entries.add(new Entry(hash, persona.name(), profile.distanceBucket(), heard,
+                    reachable, profile.direct(), known, profile.interests()));
         }
         Collections.sort(entries, new Comparator<Entry>() {
             @Override
@@ -145,8 +129,8 @@ public final class NearbyView {
                 if (left.reachable != right.reachable) {
                     return left.reachable ? -1 : 1;
                 }
-                if (left.hasVerifiedName() != right.hasVerifiedName()) {
-                    return left.hasVerifiedName() ? -1 : 1;
+                if (!left.name().equals(right.name())) {
+                    return left.name().compareTo(right.name());
                 }
                 if (left.heardAtMillis != right.heardAtMillis) {
                     return Long.compare(right.heardAtMillis, left.heardAtMillis);

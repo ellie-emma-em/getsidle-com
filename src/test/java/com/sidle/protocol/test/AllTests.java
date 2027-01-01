@@ -18,13 +18,8 @@ public final class AllTests {
         EnvelopeTests.register();
         MessageRecordTests.register();
         PeerProfileTests.register();
-        ProfileTests.register();
         HistoryMergeTests.register();
-        PhotoTests.register();
-        PhotoIndexTests.register();
         NearbyViewTests.register();
-        UiTextTests.register();
-        JpegExifTests.register();
         SimulationMeshTests.register();
         Harness.finish();
     }

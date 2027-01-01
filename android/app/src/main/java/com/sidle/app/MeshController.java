@@ -22,11 +22,7 @@ import com.sidle.protocol.core.NearbyView;
 import com.sidle.protocol.core.Node;
 import com.sidle.protocol.core.OpenRoom;
 import com.sidle.protocol.core.PeerProfile;
-import com.sidle.protocol.core.PhotoChunk;
-import com.sidle.protocol.core.PhotoInbox;
-import com.sidle.protocol.core.PhotoMeta;
-import com.sidle.protocol.core.PhotoRequest;
-import com.sidle.protocol.core.Profile;
+import com.sidle.protocol.core.Persona;
 import com.sidle.protocol.core.RadioTransport;
 import com.sidle.protocol.core.RangeWatch;
 
@@ -70,8 +66,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     private static final int MAX_EVENT_LINES = 20;
     /** How often presence is re-evaluated, so a silent peer leaves range without any new frame. */
     private static final long PRESENCE_TICK_MILLIS = 15_000L;
-    /** Photo pieces handed to the outbox per radio cycle, so a portrait never floods it. */
-    private static final int PHOTO_PIECES_PER_SYNC = 6;
     /**
      * How often a joined room says it exists. Often enough that a phone walking into range sees it,
      * rare enough that a room is not a broadcast station: every member does it, so one voice in any
@@ -107,42 +101,9 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     private long lastSyncAtMillis;
     private RangeWatch watch = RangeWatch.empty();
     /** Peers whose key this phone holds and to whom it has already published its own name. */
-    private final LinkedHashSet<String> profileSentTo = new LinkedHashSet<String>();
-    /** The instant {@link #watch} was last read as a snapshot, which is what makes silence visible. */
     private long watchObservedAtMillis;
     private boolean watchSeeded;
-    /** Where portraits live on this phone: one file per digest, and nothing about them in the clear. */
-    private final PhotoFiles photoFiles;
-    /**
-     * Pieces of other people's photos as they arrive, kept only in memory.
-     *
-     * <p>A half-arrived photo is not worth keeping across a restart: the request is cheap, the sender
-     * still has the file, and a partial transfer on disk is a way for a bug to become a corrupt portrait.
-     */
-    private final PhotoInbox photoInbox = new PhotoInbox();
-    /**
-     * Pieces still to hand to the store for each peer, oldest request first.
-     *
-     * <p>A photo is up to two hundred and fifteen pieces and the store keeps a hundred and sixty envelopes,
-     * so sending them all at once would evict the first pieces before they were ever sent. The outbox is
-     * therefore paced by {@link #localFrames()}: a few pieces per radio cycle, in order.
-     */
-    private final LinkedHashMap<String, PhotoOut> photoOutbox =
-            new LinkedHashMap<String, PhotoOut>();
-    /**
-     * Peers who asked for this phone's photo and have not been answered yet.
-     *
-     * <p>Asking is not consent. A request is remembered so the person can be told, and the photo only
-     * leaves the phone when they say so.
-     */
-    private final LinkedHashMap<String, PhotoRequest> incomingPhotoRequests =
-            new LinkedHashMap<String, PhotoRequest>();
-    /**
-     * Portraits this phone has asked other people for. Chunks are accepted only while the matching
-     * request is live, and only for the digest that request named.
-     */
-    private final LinkedHashMap<String, PhotoRequest> outgoingPhotoRequests =
-            new LinkedHashMap<String, PhotoRequest>();
+
     private final Runnable presenceTick = new Runnable() {
         @Override
         public void run() {
@@ -164,24 +125,23 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             public MeshRadio create(BleMesh.Callback callback) {
                 return new BleMesh(context.getApplicationContext(), callback);
             }
-        }, new SystemTime(), new PhotoFiles(context));
+        }, new SystemTime());
     }
 
     /**
      * The same controller over injected parts.
      *
      * <p>Everything the controller reaches outside itself now arrives through this constructor: the
-     * radio, the clock and the photo folder. That is what makes two controllers in one process
+     * radio and the clock. That is what makes two controllers in one process
      * possible, which is the only way to exercise the two-phone flows — a name published, a body
      * held until a key arrives, a photo that waits for a yes — without two handsets.
      */
     public MeshController(Context context, IdentityVault vault, LocalStore store,
-                          MeshRadioFactory radioFactory, Time clock, PhotoFiles photos) {
+                          MeshRadioFactory radioFactory, Time clock) {
         this.context = context.getApplicationContext();
         this.vault = vault;
         this.store = store;
         this.settings = context.getSharedPreferences("sidle.settings", Context.MODE_PRIVATE);
-        this.photoFiles = photos;
         this.clock = clock;
         this.manualDriving = settings.getBoolean("manual_driving", false);
         this.ble = radioFactory.create(this);
@@ -359,69 +319,27 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
 
     // ---- names ----
     //
-    // A name is a claim a phone makes about itself and signs with its own key. Nothing else in the app
-    // trusts one: every decision keys on the identity hash, and a name only ever replaces the first eight
-    // characters of that hash on a screen. So a name that does not verify is not refused with an error —
-    // it is simply not shown, and the hash speaks instead.
+    // A name is not something a phone chooses about itself any more: it is the same derived
+    // courtesy every phone shows, read off a fixed byte of the identity hash. So there is no signed
+    // frame to publish, no envelope to keep and verify, and no name that can drift apart from a face
+    // or agree across phones by luck of a shared history. The section below only surfaces it.
 
-    /** This phone's own chosen name, or empty when it has never set one. */
+    /** This phone's own name, which is the same as any phone's for this identity hash. */
     public synchronized String myName() {
-        String stored = store.myProfile();
-        if (stored.isEmpty()) {
-            return "";
-        }
-        try {
-            return Profile.decode(stored).name();
-        } catch (RuntimeException unreadable) {
-            // A frame this phone cannot read is a frame it should not repeat; the hash stays on screen.
-            return "";
-        }
+        return Persona.forFingerprint(vault.identityHash()).name();
     }
 
     /**
-     * Chooses the name this phone publishes, and tells everyone it already holds a key for.
-     *
-     * <p>The name is trimmed and checked by the same rule that checks a name arriving from a peer, so a
-     * person cannot pick something another phone would have to refuse. Signing happens here, with this
-     * phone's key, and the signed frame is stored: the signature is what makes the name worth showing, so
-     * it travels with it rather than being re-derived on every launch.
+     * Accepted but does nothing: this phone's name is derived from its own identity hash, so it is
+     * already the name every phone shows and cannot be set to anything else.
      */
-    public synchronized void setMyName(String typed) {
-        String name = Profile.cleanName(typed);
-        long now = now();
-        signProfile(name, myPhotoDigest(), now);
-        addEvent("Your name is now " + name);
+    public synchronized void setMyName(String ignored) {
+        addEvent("Your name is " + myName());
         notifyState();
     }
 
-    /**
-     * Signs a statement of this phone's name and portrait, keeps it and hands it to everybody it can.
-     *
-     * <p>One frame carries both, so a photo can never be announced under a name the signer did not vouch
-     * for: changing either means signing a new frame, and every phone that already holds the old one
-     * replaces it only because the signature and the instant say it is newer.
-     */
-    private void signProfile(String name, String photoDigest, long now) {
-        Profile signed;
-        try {
-            signed = Profile.sign(vault.identityHash(), name, now, photoDigest, new Profile.Signer() {
-                @Override
-                public byte[] sign(byte[] payload) {
-                    return vault.sign(payload);
-                }
-            });
-        } catch (Exception cannotSign) {
-            // A keystore that cannot sign cannot vouch for a name either, and an unsigned name is one
-            // nobody should show: the person is told rather than given a name that will not travel.
-            throw new IllegalStateException("This phone could not sign your name", cannotSign);
-        }
-        store.putMyProfile(signed.encode(), now);
-        // Every peer is told again, because the frame they hold no longer says what this phone says.
-        profileSentTo.clear();
-        publishProfile(now);
-    }
 
-    /** What to call a phone: its verified name, or the start of its hash when it has none. */
+    /** What to call a phone: its derived name, which every phone shows the same. */
     public synchronized String displayName(String identityHash) {
         if (identityHash == null || identityHash.isEmpty()) {
             return "unknown";
@@ -429,305 +347,22 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         if (identityHash.equals(vault.identityHash())) {
             return "You";
         }
-        PeerProfile profile = store.profile(identityHash);
-        if (profile != null && profile.hasVerifiedName()) {
-            return profile.username();
-        }
-        return "peer " + shortId(identityHash);
-    }
-
-    // ---- portraits ----
-
-    /** The digest of the photo this phone publishes, or empty when it publishes none. */
-    public synchronized String myPhotoDigest() {
-        String stored = store.myProfile();
-        if (stored.isEmpty()) {
-            return "";
-        }
         try {
-            return Profile.decode(stored).photoDigest();
-        } catch (RuntimeException unreadable) {
-            return "";
+            return Persona.forFingerprint(identityHash).name();
+        } catch (RuntimeException notAnId) {
+            return "peer " + shortId(identityHash);
         }
     }
 
-    /** This phone's own photo, or null when it has none or the file has gone. */
-    public synchronized byte[] myPhoto() {
-        String digest = myPhotoDigest();
-        return digest.isEmpty() ? null : photoFiles.load(digest);
+
+    /** The single initial for a face slot that has no photo, derived with the name. */
+    public synchronized String myGlyph() {
+        return Persona.forFingerprint(vault.identityHash()).glyph();
     }
 
-    /** A peer's photo, if this phone holds the exact bytes that peer's profile names. */
-    public synchronized byte[] photoOf(String peerId) {
-        PeerProfile profile = store.profile(peerId);
-        if (profile == null) {
-            return null;
-        }
-        String digest = profile.photoDigest();
-        if (digest.isEmpty()) {
-            return null;
-        }
-        byte[] bytes = photoFiles.load(digest);
-        if (bytes != null) {
-            store.touchPhoto(digest, now());
-        }
-        return bytes;
-    }
-
-    /**
-     * Publishes a photo, which means signing it into this phone's profile.
-     *
-     * <p>Refused when there is no name yet: a photo travels with the name that vouches for it, and an
-     * unnamed phone has nothing to sign. The bytes are checked by the same inspection every receiving
-     * phone runs, so a photo this app accepts is one the mesh will carry.
-     */
-    public synchronized void setMyPhoto(byte[] jpeg) {
-        PhotoMeta meta = PhotoMeta.inspect(jpeg);
-        String name = myName();
-        if (name.isEmpty()) {
-            throw new IllegalStateException("Choose a name before adding a photo: a photo travels "
-                    + "with the name that vouches for it");
-        }
-        if (!photoFiles.store(meta.digest(), jpeg)) {
-            throw new IllegalStateException("This phone could not save that photo");
-        }
-        long now = now();
-        ArrayList<String> evicted = new ArrayList<String>();
-        evicted.addAll(store.rememberPhoto(meta.digest(), meta.byteLength(), now));
-        for (String gone : evicted) {
-            photoFiles.delete(gone);
-        }
-        String previous = myPhotoDigest();
-        signProfile(name, meta.digest(), now);
-        if (!previous.isEmpty() && !previous.equals(meta.digest())) {
-            forgetStoredPortrait(previous);
-        }
-        addEvent("Your photo is now " + meta.longEdge() + " px, "
-                + (meta.byteLength() / 1024) + " KB");
-        notifyState();
-    }
-
-    /** Stops publishing a photo. Every peer's next look at the profile sees that there is none. */
-    public synchronized void clearMyPhoto() {
-        String previous = myPhotoDigest();
-        if (previous.isEmpty()) {
-            return;
-        }
-        String name = myName();
-        if (name.isEmpty()) {
-            return;
-        }
-        signProfile(name, "", now());
-        forgetStoredPortrait(previous);
-        addEvent("Your photo is no longer published");
-        notifyState();
-    }
-
-    private void forgetStoredPortrait(String digest) {
-        if (digest.isEmpty()) {
-            return;
-        }
-        if (store.forgetPhoto(digest) != null) {
-            photoFiles.delete(digest);
-        }
-    }
-
-    /**
-     * Asks one peer for the photo its profile names.
-     *
-     * <p>A request is a sealed envelope addressed to that phone, so it waits in the bounded direct-message
-     * queue and is acknowledged like any other control frame. Nothing is broadcast: a photo is fetched by
-     * asking the person who has it.
-     */
-    public synchronized void requestPhoto(String peerId) {
-        PeerProfile profile = store.profile(peerId);
-        if (profile == null || !profile.hasPublicKey()) {
-            throw new IllegalStateException("Only a phone met directly can be asked: its photo needs a "
-                    + "profile that has been signed for it");
-        }
-        String digest = profile.photoDigest();
-        if (digest.isEmpty()) {
-            throw new IllegalStateException("That phone has not published a photo");
-        }
-        if (store.hasPhoto(digest)) {
-            addEvent("You already hold " + shortId(peerId) + "'s photo");
-            return;
-        }
-        if (photoInbox.isPending(peerId, digest)) {
-            addEvent("That photo is already arriving");
-            return;
-        }
-        long now = now();
-        PhotoRequest request = PhotoRequest.of(digest, now);
-        if (store.sendFrame(peerId, request.encode(), now) == null) {
-            throw new IllegalStateException("Could not ask right now. Try again when that phone is closer.");
-        }
-        outgoingPhotoRequests.put(peerId, request);
-        addEvent("Asked " + shortId(peerId) + " for their photo");
-        notifyState();
-    }
-
-    /** True when this peer has asked for this phone's photo and has not been answered. */
-    public synchronized boolean photoRequestPending(String peerId) {
-        PhotoRequest request = incomingPhotoRequests.get(peerId);
-        if (request != null && request.isExpired(now())) {
-            incomingPhotoRequests.remove(peerId);
-            request = null;
-        }
-        return request != null;
-    }
-
-    /** Answers "no" to a request by forgetting it. Nothing is sent, so the asker learns nothing. */
-    public synchronized void declinePhotoRequest(String peerId) {
-        if (incomingPhotoRequests.remove(peerId) != null) {
-            addEvent("Did not send your photo to " + shortId(peerId));
-            notifyState();
-        }
-    }
-
-    /**
-     * Sends this phone's photo to one peer, in pieces.
-     *
-     * <p>Called only to answer a live request for the photo currently published here. The first pieces
-     * are handed over at once and the rest follow a few per radio cycle, because the store's outbox is
-     * smaller than a portrait.
-     */
-    public synchronized void sendPhotoTo(String peerId) {
-        long now = now();
-        String digest = myPhotoDigest();
-        PhotoRequest request = incomingPhotoRequests.get(peerId);
-        if (request == null || request.isExpired(now)) {
-            incomingPhotoRequests.remove(peerId);
-            throw new IllegalStateException("Ask them to request your photo first");
-        }
-        if (!request.digest().equals(digest)) {
-            incomingPhotoRequests.remove(peerId);
-            throw new IllegalStateException("They asked for an older photo. Ask them to request again.");
-        }
-        byte[] bytes = digest.isEmpty() ? null : photoFiles.load(digest);
-        if (bytes == null) {
-            incomingPhotoRequests.remove(peerId);
-            throw new IllegalStateException("This phone has no photo to send");
-        }
-        if (store.profile(peerId) == null || !store.profile(peerId).hasPublicKey()) {
-            throw new IllegalStateException("Sidle has no key for that phone yet");
-        }
-        ArrayList<PhotoChunk> pieces = new ArrayList<PhotoChunk>(PhotoChunk.plan(bytes));
-        if (pieces.isEmpty()) {
-            throw new IllegalStateException("That photo cannot be sent");
-        }
-        photoOutbox.put(peerId, new PhotoOut(digest, pieces));
-        incomingPhotoRequests.remove(peerId);
-        pumpPhotoOutbox(now, PHOTO_PIECES_PER_SYNC);
-        addEvent("Sending your photo to " + shortId(peerId) + " in " + pieces.size() + " piece(s)");
-        if (online) {
-            ble.requestSync();
-        }
-        notifyState();
-    }
-
-    /** How many pieces of one peer's photo have arrived, and how many there will be. */
-    public synchronized int photoIncomingPieces(String peerId) {
-        PeerProfile profile = store.profile(peerId);
-        if (profile == null || profile.photoDigest().isEmpty()) {
-            return 0;
-        }
-        // The inbox answers -1 when nothing is in flight; a waiting screen shows zero instead.
-        return Math.max(0, photoInbox.receivedPieces(peerId, profile.photoDigest()));
-    }
-
-    public synchronized int photoIncomingTotal(String peerId) {
-        PeerProfile profile = store.profile(peerId);
-        if (profile == null || profile.photoDigest().isEmpty()) {
-            return 0;
-        }
-        return photoInbox.total(peerId, profile.photoDigest());
-    }
-
-    private static String hex(byte[] bytes) {
-        StringBuilder text = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) {
-            text.append(Character.forDigit((value >> 4) & 0xf, 16));
-            text.append(Character.forDigit(value & 0xf, 16));
-        }
-        return text.toString();
-    }
-
-    /** Who is nearby, as a list the sheet can render: reachable first, then named, then freshest. */
-    public synchronized List<NearbyView.Entry> nearbyView() {
-        return NearbyView.snapshot(store.profiles(), watch, store.photoDigests(),
-                now());
-    }
-
-    /** Publishes this phone's name to every peer whose key it holds and has not told yet. */
-    private void publishProfile(long now) {
-        String frame = store.myProfile();
-        if (frame.isEmpty()) {
-            return;
-        }
-        for (PeerProfile profile : store.profiles()) {
-            publishProfileTo(profile.identityHash(), now);
-        }
-    }
-
-    /**
-     * Hands this phone's signed name to one peer.
-     *
-     * <p>A name frame is an ordinary sealed envelope addressed to one phone, so it is delivered, relayed
-     * and acknowledged exactly like a message, and a peer that is out of range learns the name when it
-     * next comes back rather than never.
-     */
-    private void publishProfileTo(String peerId, long now) {
-        String frame = store.myProfile();
-        if (frame.isEmpty() || peerId == null || peerId.equals(vault.identityHash())
-                || profileSentTo.contains(peerId)) {
-            return;
-        }
-        if (store.sendFrame(peerId, frame, now) != null) {
-            profileSentTo.add(peerId);
-            if (online) {
-                ble.requestSync();
-            }
-        }
-    }
-
-    /**
-     * Acts on a name another phone claims for itself.
-     *
-     * <p>Three refusals come before belief: the frame must decode, it must name the phone that sent it —
-     * a name for somebody else is not a name — and its signature must check out against the key this
-     * phone learned from that phone directly. Only then does the name replace the hash on screen, and only
-     * if it is newer than the one already held, so a replay cannot walk a name backwards.
-     */
-    private void handleProfile(String senderId, String text) {
-        Profile claimed;
-        try {
-            claimed = Profile.decode(text);
-        } catch (RuntimeException malformed) {
-            addEvent("Ignored an unreadable name from " + shortId(senderId));
-            return;
-        }
-        if (!claimed.identityHash().equals(senderId)) {
-            addEvent("Ignored a name that claims to belong to someone else");
-            return;
-        }
-        PeerProfile known = store.profile(senderId);
-        if (known == null || !known.hasPublicKey()) {
-            // Without a key learned directly there is nothing to check a signature against, and an
-            // unchecked name is a rumour.
-            return;
-        }
-        if (!vault.verify(known.publicKey(), claimed.payload(), claimed.signature())) {
-            addEvent("Ignored a name from " + shortId(senderId) + ": the signature did not match");
-            return;
-        }
-        if (known.hasVerifiedName() && claimed.updatedAtMillis() <= known.profileAtMillis()) {
-            return;
-        }
-        store.upsertPeer(known.withName(claimed.name(), claimed.photoDigest(),
-                claimed.updatedAtMillis()));
-        addEvent("Now calling " + shortId(senderId) + " \"" + claimed.name() + "\"");
-        notifyState();
+    /** The colour of this phone's derived face, as a {@code #rrggbb} triple. */
+    public synchronized String myColor() {
+        return Persona.forFingerprint(vault.identityHash()).color();
     }
 
     /**
@@ -783,10 +418,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             // Blocking ends the direct-message conversation, not just future frames: the private
             // chat, its transcript and anything of theirs still queued all go.
             store.endDirectChatWith(peerId);
-            incomingPhotoRequests.remove(peerId);
-            outgoingPhotoRequests.remove(peerId);
-            photoOutbox.remove(peerId);
-            photoInbox.forgetPeer(peerId);
             addEvent("Blocked " + shortId(peerId) + ", conversation ended");
             notifyState();
         }
@@ -1094,42 +725,7 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         if (!relays.isEmpty()) {
             addEvent("Queued " + relays.size() + " relay frame(s)");
         }
-        // Photo pieces become envelopes here, a few at a time and only when this cycle has room, which
-        // is what keeps a two hundred piece portrait from evicting the first pieces it produced.
-        pumpPhotoOutbox(now, Math.max(0, 96 - frames.size()));
         return Collections.unmodifiableList(frames);
-    }
-
-    /**
-     * Hands a few photo pieces to the store, in order, and forgets a transfer once it is all handed over.
-     *
-     * <p>Order matters only for the reading of the code: the receiving inbox accepts pieces in any order,
-     * because a radio cycle can carry one faster than another.
-     */
-    private void pumpPhotoOutbox(long now, int room) {
-        if (room <= 0 || photoOutbox.isEmpty()) {
-            return;
-        }
-        int released = 0;
-        Iterator<Map.Entry<String, PhotoOut>> peers = photoOutbox.entrySet().iterator();
-        while (peers.hasNext() && released < room) {
-            Map.Entry<String, PhotoOut> entry = peers.next();
-            PhotoOut out = entry.getValue();
-            while (out.next < out.chunks.size() && released < room) {
-                PhotoChunk piece = out.chunks.get(out.next);
-                if (store.sendFrame(entry.getKey(), piece.encode(), now) == null) {
-                    // The store could not queue this piece. The rest waits for the next cycle rather than
-                    // being dropped: a photo that silently loses its middle is worse than a slow photo.
-                    break;
-                }
-                out.next++;
-                released++;
-            }
-            if (out.next >= out.chunks.size()) {
-                peers.remove();
-                addEvent("Finished handing over a photo for " + shortId(entry.getKey()));
-            }
-        }
     }
 
     // ---- frame parsing ----
@@ -1233,19 +829,11 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         if (!validMessageId(wireId) || !validId(acker)) {
             throw new IllegalArgumentException("Acknowledgement identity");
         }
-        PeerProfile profile = store.profile(acker);
-        if (profile == null || !profile.hasPublicKey()) {
-            addEvent("Receipt ignored: no key for " + shortId(acker));
-            return;
-        }
-        if (!CryptoBox.verifyReceipt(wireId, acker, fields[3], profile.publicKey())) {
-            addEvent("Receipt rejected: bad signature from " + shortId(acker));
-            return;
-        }
+        // A receipt is not part of this mesh any more, so an "A|..." frame is one this phone no longer
+        // speaks: it is ignored rather than acted on, and the fields are only there to say which phone
+        // sent it. The name frame went away too, so the "A|..." shape no longer means a name arrives.
         sawPeer(acker, now);
-        if (store.applyReceipt(wireId, acker)) {
-            addEvent("Receipt from " + displayName(acker));
-        }
+        addEvent("Ignored a receipt, which this mesh no longer sends");
     }
 
     // ---- BleMesh.Callback.hasPendingData ----
@@ -1282,7 +870,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         String author = line.author();
         if (received.kind == LocalStore.Received.MESSAGE) {
             sawPeer(author, now);
-            publishProfileTo(author, now);
             addEvent("Received a room message from " + shortId(author));
             notifyIncoming(received.message);
             return;
@@ -1297,7 +884,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             // has forwards left, never shown. Our own profile goes back, which is what lets the
             // next line from them be read.
             sawPeer(author, now);
-            publishProfileTo(author, now);
             addEvent((received.carried ? "Carried" : "Heard, but did not carry")
                     + " a signed line from " + shortId(author) + ", whose key is not here yet");
             return;
@@ -1325,7 +911,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         if (envelope.recipientIdHex().equals(vault.identityHash()) || received.isNew()) {
             // An envelope we could read, or one addressed to us, means its sender was here.
             sawPeer(sender, now);
-            publishProfileTo(sender, now);
         }
         if (received.message != null) {
             addEvent("Received encrypted message from " + shortId(sender));
@@ -1336,110 +921,9 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
             // Nothing to log loudly and nothing to answer: a blocked phone gets silence.
             return;
         }
-        if (received.kind == LocalStore.Received.PROFILE) {
-            handleProfile(sender, received.profileText);
-            return;
-        }
-        if (received.kind == LocalStore.Received.PHOTO) {
-            handlePhotoFrame(sender, received.photoText, now);
-            return;
-        }
         if (received.kind == LocalStore.Received.RELAYED && received.carried) {
             addEvent("Queued an encrypted envelope for another hop");
         }
-    }
-
-    /**
-     * Acts on a photo request or one piece of a photo.
-     *
-     * <p>Both arrive sealed and addressed, so the sender is known; what is not known is whether the person
-     * wants their photo to leave the phone. A request is therefore only remembered, and a person answering
-     * it is what puts pieces on the wire. Pieces are checked against the digest their request named, so a
-     * peer cannot hand over a different photo under a name this phone asked for.
-     */
-    private void handlePhotoFrame(String senderId, String text, long now) {
-        if (PhotoRequest.looksLikeRequestFrame(text)) {
-            PhotoRequest request;
-            try {
-                request = PhotoRequest.decode(text);
-            } catch (IllegalArgumentException malformed) {
-                addEvent("Ignored an unreadable photo request from " + shortId(senderId));
-                return;
-            }
-            if (request.isExpired(now)) {
-                return;
-            }
-            String mine = myPhotoDigest();
-            if (mine.isEmpty() || !mine.equals(request.digest())) {
-                // Either this phone publishes nothing, or it publishes something newer: the asker is
-                // working from an old profile, and answering with different bytes would be a lie about
-                // the digest they asked for.
-                addEvent(shortId(senderId) + " asked for a photo this phone no longer publishes");
-                return;
-            }
-            incomingPhotoRequests.put(senderId, request);
-            addEvent(shortId(senderId) + " asked for your photo");
-            notifyState();
-            return;
-        }
-        PhotoChunk piece;
-        try {
-            piece = PhotoChunk.decode(text);
-        } catch (IllegalArgumentException malformed) {
-            addEvent("Ignored a malformed photo piece from " + shortId(senderId));
-            return;
-        }
-        PhotoRequest requested = outgoingPhotoRequests.get(senderId);
-        if (requested == null || requested.isExpired(now)) {
-            if (requested != null) {
-                outgoingPhotoRequests.remove(senderId);
-            }
-            photoInbox.forget(senderId, piece.digest());
-            addEvent("Refused an unrequested or expired photo piece from " + shortId(senderId));
-            return;
-        }
-        PeerProfile senderProfile = store.profile(senderId);
-        if (!requested.digest().equals(piece.digest()) || senderProfile == null
-                || !piece.digest().equals(senderProfile.photoDigest())) {
-            photoInbox.forget(senderId, piece.digest());
-            if (senderProfile == null || !requested.digest().equals(senderProfile.photoDigest())) {
-                outgoingPhotoRequests.remove(senderId);
-                photoInbox.forget(senderId, requested.digest());
-            }
-            addEvent("Refused a photo piece from " + shortId(senderId)
-                    + ": it was not the announced photo this phone requested");
-            return;
-        }
-        if (store.hasPhoto(piece.digest())) {
-            outgoingPhotoRequests.remove(senderId);
-            photoInbox.forget(senderId, piece.digest());
-            return;
-        }
-        PhotoInbox.Outcome outcome = photoInbox.accept(senderId, piece, now);
-        if (outcome == PhotoInbox.Outcome.COMPLETE) {
-            outgoingPhotoRequests.remove(senderId);
-            byte[] bytes = photoInbox.completedBytes();
-            PhotoMeta meta = photoInbox.completedMeta();
-            photoInbox.forget(senderId, piece.digest());
-            if (bytes == null || meta == null) {
-                return;
-            }
-            if (!photoFiles.store(meta.digest(), bytes)) {
-                addEvent("Could not save the photo from " + shortId(senderId));
-                return;
-            }
-            ArrayList<String> evicted = new ArrayList<String>();
-            evicted.addAll(store.rememberPhoto(meta.digest(), meta.byteLength(), now));
-            for (String gone : evicted) {
-                photoFiles.delete(gone);
-            }
-            addEvent("Photo from " + shortId(senderId) + " arrived: " + meta.longEdge()
-                    + " px, " + (meta.byteLength() / 1024) + " KB");
-        } else if (outcome == PhotoInbox.Outcome.REFUSED) {
-            addEvent("Refused a photo piece from " + shortId(senderId)
-                    + ": it does not match the photo that was asked for");
-        }
-        notifyState();
     }
 
     private boolean sendFrameTo(String peerId, String text, long now) {
@@ -1584,18 +1068,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
     private static String safeMessage(Throwable failure) {
         String message = failure.getMessage();
         return message == null ? failure.getClass().getSimpleName() : message;
-    }
-
-    /** One photo on its way out: the pieces, and how many have been handed to the store. */
-    private static final class PhotoOut {
-        final String digest;
-        final List<PhotoChunk> chunks;
-        int next;
-
-        PhotoOut(String digest, List<PhotoChunk> chunks) {
-            this.digest = digest;
-            this.chunks = chunks;
-        }
     }
 
     public static final class NearbyPeer {
