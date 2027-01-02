@@ -20,8 +20,8 @@ import java.util.List;
 
 /**
  * One transcript, in two shapes: the open room where everyone in range reads and signs, and a
- * direct conversation with one phone, sealed and with a receipt. A room is a broadcast with no
- * membership; a direct chat is encrypted from the first line onwards.
+ * direct conversation with one phone, sealed. A room is a broadcast with no membership; a direct
+ * chat is encrypted from the first line onwards.
  */
 public final class ChatActivity extends android.app.Activity implements MeshController.Listener {
 

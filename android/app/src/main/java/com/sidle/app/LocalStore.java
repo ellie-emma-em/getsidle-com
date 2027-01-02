@@ -50,9 +50,6 @@ public final class LocalStore {
     private static final int MAX_ENVELOPE_BYTES = 512 * 1024;
     private static final int MAX_SEEN = 1200;
     private static final long ENVELOPE_LIFETIME_MILLIS = FloodPolicy.MAX_AGE_MILLIS;
-    /** How long an acknowledgement keeps being repeated, in case the first exchange failed. */
-    private static final long ACK_LIFETIME_MILLIS = 120_000L;
-    private static final int MAX_PENDING_ACKS = 512;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final SharedPreferences preferences;
@@ -62,9 +59,6 @@ public final class LocalStore {
     private final ArrayList<MessageRecord> messages = new ArrayList<MessageRecord>();
     private final LinkedHashMap<String, String> envelopes = new LinkedHashMap<String, String>();
     private final LinkedHashSet<String> seenEnvelopeIds = new LinkedHashSet<String>();
-    /** Receipts this node has to repeat, keyed by wire id, with the first time each was owed. */
-    private final LinkedHashMap<String, PendingAck> acknowledgements =
-            new LinkedHashMap<String, PendingAck>();
     /** Peers this phone has accepted a private chat with: someone you have messaged, or unblocked. */
     private final LinkedHashSet<String> accepting = new LinkedHashSet<String>();
     /** Phones refused at the door. Blocking is local: the other side is never told. */
@@ -243,29 +237,6 @@ public final class LocalStore {
         return null;
     }
 
-    /** Receipt frames still worth repeating, oldest first. Expired ones are dropped. */
-    public synchronized List<String> takeAcknowledgements(long nowMillis, int maximum) {
-        ArrayList<String> result = new ArrayList<String>();
-        ArrayList<String> expired = new ArrayList<String>();
-        for (Map.Entry<String, PendingAck> entry : acknowledgements.entrySet()) {
-            long age = nowMillis - entry.getValue().firstSeenMillis;
-            if (age > ACK_LIFETIME_MILLIS || age < 0L) {
-                expired.add(entry.getKey());
-                continue;
-            }
-            if (result.size() < maximum) {
-                result.add(entry.getValue().frame);
-            }
-        }
-        if (!expired.isEmpty()) {
-            for (String id : expired) {
-                acknowledgements.remove(id);
-            }
-            // Expiry is a state change too. Otherwise a restart resurrects every expired receipt.
-            save();
-        }
-        return result;
-    }
 
     public synchronized MessageRecord latestMessageWith(String peerId) {
         for (int i = messages.size() - 1; i >= 0; i--) {
@@ -376,7 +347,6 @@ public final class LocalStore {
                 line.body(), line.createdMillis(), line.room().value());
         messages.add(stored);
         trimMessages();
-        capAcknowledgements();
         save();
         return Received.message(author, stored);
     }
@@ -384,7 +354,7 @@ public final class LocalStore {
     /**
      * The room lines this phone owes the air, oldest offer first.
      *
-     * <p>A line may be offered on later cycles until a receipt retires it or it expires, so the queue
+     * <p>A line may be offered on later cycles until it is heard and acknowledged, so the queue
      * holds what has not been acknowledged rather than what has been said. Expired and unreadable
      * entries are removed and persisted here as well.
      */
@@ -475,17 +445,6 @@ public final class LocalStore {
         }
     }
 
-    /** A receipt this phone owes a sender: a signed frame it must repeat until the message expires. */
-    private static final class PendingAck {
-        final String frame;
-        final long firstSeenMillis;
-
-        PendingAck(String frame, long firstSeenMillis) {
-            this.frame = frame;
-            this.firstSeenMillis = firstSeenMillis;
-        }
-    }
-
     /**
      * Sends one sealed peer-to-peer envelope to one person WITHOUT storing a transcript line: it seals
      * the plaintext for the peer's key, queues the ciphertext, and returns the wire id, or null when
@@ -549,7 +508,7 @@ public final class LocalStore {
         return id;
     }
 
-    /** A marker this phone wrote about someone's presence in the open room: no envelope, no receipt. */
+    /** A marker this phone wrote about someone's presence in the open room: an ordinary line offered to whoever hears it. */
     public synchronized void addSystemLine(String roomIdHex, String text, long atMillis) {
         if (text == null || text.trim().isEmpty()) {
             return;
@@ -581,16 +540,6 @@ public final class LocalStore {
             return Received.blocked(envelope.senderIdHex());
         }
         if (seenEnvelopeIds.contains(id)) {
-            if (envelope.recipientIdHex().equals(vault.identityHash())) {
-                // The sender is still offering an envelope this phone already has, which means the
-                // receipt it owes has not arrived yet: a receipt is worth repeating for as long as
-                // the message is worth repeating, and a lost one therefore heals itself.
-                PendingAck owed = acknowledgements.get(id);
-                acknowledgements.put(id, owed == null
-                        ? new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis)
-                        : new PendingAck(owed.frame, nowMillis));
-                capAcknowledgements();
-            }
             return Received.duplicate(envelope.senderIdHex());
         }
         if (!envelope.recipientIdHex().equals(vault.identityHash())) {
@@ -605,10 +554,6 @@ public final class LocalStore {
         }
         CryptoBox.Opened opened = CryptoBox.open(envelope, vault, nowMillis);
         markSeen(id);
-        // A received envelope is a receipt the sender owed us: record it now and keep repeating it
-        // until the sender confirms delivery or the message expires, whichever comes first.
-        acknowledgements.put(id, new PendingAck(CryptoBox.receiptFrame(id, vault), nowMillis));
-        capAcknowledgements();
         // The sender was here in the cryptographic sense whether or not what it said is a message.
         PeerProfile previous = profile(opened.senderId());
         Set<String> observed = previous == null
@@ -618,14 +563,6 @@ public final class LocalStore {
         // existing record is only marked as seen.
         profiles = withSeen(profiles, previous, opened.senderId(), envelope.senderPublicKey(),
                 observed, nowMillis);
-        // A private message. It is kept only if this phone has accepted a chat with the sender: a
-        // message from anyone else reaches nobody, because accepting is what turns a stranger's words
-        // into a conversation. Sending one yourself is that acceptance, so the first reply you are
-        // likely to get is the one that opens the door.
-        if (!accepting.contains(opened.senderId())) {
-            save();
-            return Received.conversationDropped(opened.senderId());
-        }
         MessageRecord stored = new MessageRecord(id, opened.senderId(),
                 MessageRecord.DIRECTION_IN, opened.text(), opened.createdAtMillis());
         messages.add(stored);
@@ -762,17 +699,6 @@ public final class LocalStore {
         messages.clear();
         messages.addAll(remaining);
         save();
-    }
-
-    private void capAcknowledgements() {
-        while (acknowledgements.size() > MAX_PENDING_ACKS) {
-            Iterator<String> keys = acknowledgements.keySet().iterator();
-            if (!keys.hasNext()) {
-                return;
-            }
-            keys.next();
-            keys.remove();
-        }
     }
 
     private static String randomId() {
@@ -1160,8 +1086,6 @@ public final class LocalStore {
         public static final int FORGED = 5;
         /** A room line for the open room this phone shares: carried when possible, not read. */
         public static final int FOREIGN = 6;
-        /** A private message this phone chose not to keep because it had not accepted the sender. */
-        public static final int CONVERSATION_DROPPED = 7;
 
         public final int kind;
         public final String senderId;
@@ -1209,19 +1133,9 @@ public final class LocalStore {
             return result(FOREIGN, senderId, null, carried);
         }
 
-        static Received conversationDropped(String senderId) {
-            return result(CONVERSATION_DROPPED, senderId, null, false);
-        }
-
         /** True when something new and addressed to this phone was stored or handed on. */
         public boolean isNew() {
             return kind == MESSAGE;
-        }
-
-        /** True when the sender's words were heard but not kept, because this phone had not
-         * accepted a private chat with them. */
-        public boolean isConversationDropped() {
-            return kind == CONVERSATION_DROPPED;
         }
     }
 

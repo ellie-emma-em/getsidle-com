@@ -613,8 +613,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                     handleEnvelope(frame, now);
                 } else if (frame.startsWith("B|")) {
                     handleRoomLine(frame, now);
-                } else if (frame.startsWith("A|")) {
-                    handleAcknowledgement(frame, now);
                 }
                 lastSyncAtMillis = now;
             } catch (IllegalArgumentException invalid) {
@@ -714,14 +712,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
                 frames.add("B|" + line);
             }
         }
-        // Receipts: confirm what this node received so the sender stops offering it. Each is
-        // signed, so it counts for exactly one identity and one message.
-        for (String receipt : store.takeAcknowledgements(now, 32)) {
-            if (frames.size() >= 96) {
-                break;
-            }
-            frames.add(receipt);
-        }
         if (!relays.isEmpty()) {
             addEvent("Queued " + relays.size() + " relay frame(s)");
         }
@@ -812,36 +802,12 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
         addEvent("Relayed peer " + shortId(id));
     }
 
-    /**
-     * A receipt: {@code A|<wire id>|<acker>|<signature>}, and no other form.
-     *
-     * <p>The signature is checked against the public key this phone already holds for the acker, so
-     * a receipt cannot be claimed by a third phone. A receipt that cannot be attributed is dropped
-     * and logged rather than counted, because a count nobody can defend is worse than no count.
-     */
-    private void handleAcknowledgement(String frame, long now) {
-        String[] fields = frame.split("\\|", -1);
-        if (fields.length != 4) {
-            throw new IllegalArgumentException("Acknowledgement field count");
-        }
-        String wireId = fields[1];
-        String acker = fields[2];
-        if (!validMessageId(wireId) || !validId(acker)) {
-            throw new IllegalArgumentException("Acknowledgement identity");
-        }
-        // A receipt is not part of this mesh any more, so an "A|..." frame is one this phone no longer
-        // speaks: it is ignored rather than acted on, and the fields are only there to say which phone
-        // sent it. The name frame went away too, so the "A|..." shape no longer means a name arrives.
-        sawPeer(acker, now);
-        addEvent("Ignored a receipt, which this mesh no longer sends");
-    }
-
     // ---- BleMesh.Callback.hasPendingData ----
 
     @Override
     public synchronized boolean hasPendingData() {
         // Only envelopes this node created or relays it holds are worth an urgent dial, and the
-        // same goes for a room line still owed the air; a receipt or a profile frame can wait for
+        // same goes for a room line still owed the air; a profile frame can wait for
         // the next ordinary cycle.
         return store.pendingEnvelopeCount() > 0 || store.broadcastCount() > 0;
     }
@@ -1029,16 +995,6 @@ public final class MeshController implements BleMesh.Callback, MotionMonitor.Lis
 
     private static boolean validId(String id) {
         return id != null && id.matches("[0-9a-f]{64}");
-    }
-
-    /**
-     * A message id: 32 hexadecimal characters, minted by the sender and never by anybody else.
-     *
-     * <p>Receipts name the message they confirm, so a receipt for anything that is not one of these is
-     * malformed rather than a receipt this app cannot read.
-     */
-    private static boolean validMessageId(String id) {
-        return id != null && id.matches("[0-9a-f]{32}");
     }
 
     private static long parseLong(String value) {

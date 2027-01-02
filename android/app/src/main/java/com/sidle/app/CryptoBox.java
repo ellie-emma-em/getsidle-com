@@ -90,48 +90,6 @@ public final class CryptoBox {
         }
     }
 
-    /**
-     * A receipt a recipient can be held to: "I, this identity, received the envelope with this
-     * wire id". The signature covers both, so a member cannot confirm somebody else's message to
-     * their own credit, and a passing phone cannot invent a receipt for a message it only relayed.
-     *
-     * <p>The frame is {@code A|<wire id>|<acker id>|<signature>}. A receiver with no key of their
-     * own cannot sign, and a sender with no key for the acker cannot check the claim, so in both
-     * cases the honest answer is "no evidence" rather than a guess.
-     */
-    public static String receiptFrame(String wireIdHex, IdentityVault vault) {
-        return "A|" + wireIdHex + "|" + vault.identityHash() + "|"
-                + receiptSignature(wireIdHex, vault.identityHash(), vault);
-    }
-
-    public static String receiptSignature(String wireIdHex, String ackerIdHex, IdentityVault vault) {
-        try {
-            Signature signer = Signature.getInstance("SHA256withECDSA");
-            signer.initSign(vault.privateKey());
-            signer.update(receiptPayload(wireIdHex, ackerIdHex));
-            return Base64.encodeToString(signer.sign(),
-                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-        } catch (Exception failure) {
-            throw new IllegalStateException("Receipt signing failed", failure);
-        }
-    }
-
-    public static boolean verifyReceipt(String wireIdHex, String ackerIdHex, String signature,
-            byte[] ackerPublicKey) {
-        if (signature == null || signature.isEmpty() || ackerPublicKey == null) {
-            return false;
-        }
-        try {
-            Signature verifier = Signature.getInstance("SHA256withECDSA");
-            verifier.initVerify(KeyFactory.getInstance("EC").generatePublic(
-                    new X509EncodedKeySpec(ackerPublicKey)));
-            verifier.update(receiptPayload(wireIdHex, ackerIdHex));
-            return verifier.verify(Base64.decode(signature,
-                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING));
-        } catch (Exception rejected) {
-            return false;
-        }
-    }
 
     /**
      * Signs the bytes of a room line with this phone's identity key.
@@ -170,10 +128,6 @@ public final class CryptoBox {
         }
     }
 
-    private static byte[] receiptPayload(String wireIdHex, String ackerIdHex) {
-        return ("Sidle receipt v1|" + wireIdHex + "|" + ackerIdHex)
-                .getBytes(StandardCharsets.US_ASCII);
-    }
 
     public static Opened open(Envelope envelope, IdentityVault vault, long nowMillis)
             throws CryptoException {

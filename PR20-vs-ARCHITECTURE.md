@@ -39,34 +39,36 @@ names/pictures and §4 receipts), while introducing no new deviation.
 
 | Requirement | ARCHITECTURE.md says | PR #20 state | Conformance |
 | --- | --- | --- | --- |
-| No delivery/read receipts; reply is the only acknowledgement | §4 | Receipts removed: `handleAcknowledgement` now ignores `"A|\u2026"` frames; `PendingAck`/`ReceiptFrame`/`applyReceipt` deleted from `MeshController` and `LocalStore`. A reply is the only acknowledgement. | ✅ Conform (fixed — was §6.2) |
+| No delivery/read receipts; reply is the only acknowledgement | §4 | Receipts removed: the `A|\u2026` frame branch and `handleAcknowledgement` are gone from `MeshController.onRemoteFrame`; the receipt loop in `localFrames()` is removed; `takeAcknowledgements`/`PendingAck`/`CryptoBox.receiptFrame`/`receiptSignature`/`verifyReceipt`/`validMessageId` are deleted from `LocalStore` and `CryptoBox`. No receipt is ever generated or repeated. A reply is the only acknowledgement. | ✅ Conform (fixed — was §6.2) |
 | Reply sealed to latest usable receiving key | §4 | Implemented in envelope sealing | ✅ Conform |
 | No third person, no invitations/acceptance frames | §4 | Groups and invites deleted | ✅ Conform (improved) |
+| Any non-blocked person's private message opens on this phone | §5.1 | `receiveEnvelope` stores any non-blocked author's body; the first-contact `accepting` gate is dropped, so a stranger's words reach this phone (not only someone you messaged first) | ✅ Conform (fixed — was §6.4) |
 
 ## 5. Carrier handling
 
 | Requirement | ARCHITECTURE.md says | PR #20 state | Conformance |
 | --- | --- | --- | --- |
 | Valid → route to Room / this phone / another phone | §5.1 | `receiveEnvelope` routes by `recipientIdHex` | ✅ Conform |
-| "this phone": open body, learn key, store + display | §5.1 | Decrypts, learns verified key, stores `MessageRecord` in `LocalStore` | ✅ Conform |
+| "this phone": open body, learn key, store + display | §5.1 | Decrypts, learns verified key, stores `MessageRecord` in `LocalStore` for any non-blocked author's body | ✅ Conform |
 | Room line: learn key, store, display | §5.1 | `receiveRoomLine` verifies + stores + updates presence | ✅ Conform |
 | "another phone": no history, no decryption — relay queue only | §5.1 | Opaque ciphertext, `receiveEnvelope` keeps relay-only, never decrypted here | ✅ Conform |
-| Duplicate suppression via bounded processed set | §5.1 | `seenEnvelopeIds` bounded at 1200; receipts repeated until delivered | ✅ Conform |
-| Every retained collection has a fixed bound | §5.2 / §7 | Envelopes 160, broadcasts 96, seen 1200, acks 512 | ✅ Conform |
+| Duplicate suppression via bounded processed set | §5.1 | `seenEnvelopeIds` bounded at 1200; a second copy is a duplicate, never re-stored | ✅ Conform |
+| Every retained collection has a fixed bound | §5.2 / §7 | Envelopes 160, broadcasts 96, seen 1200 | ✅ Conform |
 
 ## 6. Deviations
 
 | # | Deviation | ARCHITECTURE.md clause | Detail | Pre-existing or new? |
 | --- | --- | --- | --- | --- |
 | 6.1 | **Names/pictures peer-declared, not id-derived** | §2.1 | Now fixed. Names/pictures derive from the core `Persona` API — `Persona.forFingerprint(identityHash).name()`/`.glyph()`/`.color()` — with no per-peer signed frame on the wire. The old signed-peer-name name/state model (`Profile` claim, `PeerProfile.username`/`photoDigest`, `NearbyView`) and the whole photo pipeline were deleted. On `main` and the earlier PR this was a pre-existing drift; the only `PeerProfile` change there (`withKey()`) did nothing to names. | Fixed (was Pre-existing) |
-| 6.2 | **Receipts exist despite "no receipts"** | §4 / §7 | Removed: `handleAcknowledgement` now ignores receipt frames; `PendingAck`/`applyReceipt` deleted. The doc says "there are no delivery or read receipts. A reply is the only acknowledgement." | Fixed (was Pre-existing) |
+| 6.2 | **Receipts exist despite "no receipts"** | §4 / §7 | Removed: the `A|\u2026` frame branch and `handleAcknowledgement` are gone from `MeshController.onRemoteFrame`, the receipt loop in `localFrames()` is gone, and `takeAcknowledgements`/`PendingAck`/`CryptoBox.receiptFrame`/`receiptSignature`/`verifyReceipt`/`validMessageId` are deleted from `LocalStore` and `CryptoBox`. The doc says "there are no delivery or read receipts. A reply is the only acknowledgement." | Fixed (was Pre-existing) |
 | 6.3 | **No post-quantum signatures** | §2.2 | Signatures use the current scheme; PQ authenticity required for signatures and announcements. | Pre-existing |
-| 6.4 | **`accepting` gate has no arch home** | §4 "declining… means blocking" | Removed: the `accepting` set (opened on send, closed on block) was part of the receipt/name/state model that this branch deletes. The `PendingAck`/receipt flow it guarded is gone, so this deviation no longer applies. | Resolved (was New, PR #20) |
+| 6.4 | **`accepting` gate has no arch home** | §4 "declining… means blocking" | Removed: the `accepting` set (opened on send, closed on block) was a first-contact gate that refused a stranger's private message before it reached this phone. The `receiveEnvelope` gate now opens any non-blocked author's body, matching §5.1. The receipt flow it guarded was part of the deleted model. | Fixed (was New, PR #20) |
 | 6.5 | **Relay queue not owned in-repo** | §5.2 / §6 "Relay queue" | `BleMesh` exposes `relayQueueSize()`; the queue lives outside this repository and is not bounded here. The only queue the doc mentions that no repo code manages. | Pre-existing |
 
 ## Summary
 
 - **Conform**: one room, two-person DMs, no groups/rooms/invites, blocking, carrier routing (this phone opens+stores, another phone stays relay-only), duplicate suppression, bounded retention, send-fails-closed.
 - **Fixed by this branch** (were pre-existing deviations): names/pictures are now id-derived via the core `Persona` API (§6.1, §2.1), and receipts are removed (§6.2, §4).
+- **Fixed by this branch** (was a new deviation in this branch): the `accepting` first-contact gate is dropped (§6.4, §5.1), so any non-blocked author's private message opens on this phone.
 - **Pre-existing deviations (on `main`, untouched by this branch)**: no post-quantum signatures (§6.3, §2.2), and the relay queue is not managed in-repo (§6.5, §5.2).
 - **No new deviation is introduced.**

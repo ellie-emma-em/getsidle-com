@@ -203,20 +203,6 @@ public final class QueueBoundsTest {
         assertEquals(0, store("broadcast-expiry", vault).broadcastCount());
     }
 
-    @Test
-    public void expiredAcknowledgementRemovalSurvivesReload() throws Exception {
-        IdentityVault vault = phone();
-        IdentityVault sender = phone();
-        LocalStore store = store("ack-expiry", vault);
-        long now = System.currentTimeMillis();
-        Envelope envelope = CryptoBox.seal("hello", vault.publicKeyBytes(), sender, now);
-        store.receiveEnvelope(envelope, now, FloodPolicy.MAX_HOPS);
-        assertEquals(1, store.takeAcknowledgements(now, 10).size());
-
-        assertTrue(store.takeAcknowledgements(now + 120_001L, 10).isEmpty());
-        assertTrue(store("ack-expiry", vault).takeAcknowledgements(now, 10).isEmpty());
-    }
-
     private static LocalStore store(String namespace, IdentityVault vault) {
         return new LocalStore(RuntimeEnvironment.getApplication(), vault, namespace);
     }
